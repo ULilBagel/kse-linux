@@ -1,6 +1,10 @@
 # KotOR Save Editor for Linux
 
-A native Rust and GTK4 editor for PC saves from Knights of the Old Republic I and II. Based on the behavior of the supplied KSE 3.3.7 package and its bundled Perl code. Credits for the original editor include tk102 and Fair Strides. No Windows executable, game data or save files are bundled.
+This independent Rust and GTK4 rewrite for Linux is based on **[KotOR Savegame Editor (KSE) 3.3.7a](https://www.nexusmods.com/kotor/mods/103)** for Knights of the Old Republic I and II. **tk102** created the original editor and its libraries. **Fair Strides** continued its development and maintenance.
+
+Thank you to **Darth333**, **Chev Chelios**, and **Pazuzu156** for their contributions to KSE and its companion tools. See [the original KSE credits](CREDITS.md) or select **Credits** in the editor.
+
+The Linux build includes no Windows executables, game data, or save files.
 
 ![Overview of a generated save slot](screenshots/overview.png)
 

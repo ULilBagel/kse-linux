@@ -18,7 +18,7 @@ grep -aFxq "URL: https://github.com/$repo/releases/download/$tag/$image" "artifa
 grep -aFxq "SHA-1: $(sha1sum "artifacts/$image" | cut -d' ' -f1)" "artifacts/$image.zsync"
 
 id=$(gh api --method POST "repos/$repo/releases" -f tag_name="$tag" -f target_commitish="$head" \
-    -f name="KotOR Save Editor for Linux $tag" -f body="$(cat "$2")" -F draft=true --jq .id)
+    -f name="KotOR Save Editor for Linux $tag" -f body="$(cat "$2"; printf '\n\n'; cat CREDITS.md)" -F draft=true --jq .id)
 echo "Created draft $id"
 for asset in "$image" "$image.sha256" "$image.zsync"; do
     digest=$(gh api --method POST "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$asset" \

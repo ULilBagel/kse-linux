@@ -201,7 +201,14 @@ impl Ui {
         let game = Button::with_label("Game data…");
         game.set_tooltip_text(Some("Choose a game installation to load names and items"));
         let open = Button::with_label("Open…");
+        let parent = window.downgrade();
+        let credits = button("Credits", move || {
+            if let Some(window) = parent.upgrade() {
+                credits_dialog(&window).present();
+            }
+        });
         head.pack_start(&open);
+        head.pack_end(&credits);
         head.pack_start(&reload);
         head.pack_end(&save_btn);
         head.pack_end(&game);
@@ -452,6 +459,10 @@ impl Ui {
         });
         cover.add_overlay(&art);
         outer.append(&cover);
+        outer.append(&label(
+            "Based on KotOR Savegame Editor by tk102, later maintained by Fair Strides.",
+            "subtitle",
+        ));
         if slots.is_empty() {
             outer.append(&label(
                 "Choose a save slot, a saves folder, or a game installation.",
@@ -1023,6 +1034,58 @@ impl Ui {
         dlg.present()
     }
 }
+fn credits_dialog(parent: &gtk::ApplicationWindow) -> gtk::Dialog {
+    let dialog = gtk::Dialog::builder()
+        .transient_for(parent)
+        .modal(true)
+        .title("Original KSE credits")
+        .default_width(490)
+        .build();
+    let content = dialog.content_area();
+    content.add_css_class("panel");
+    content.set_spacing(12);
+    content.append(&label("KotOR Savegame Editor", "title"));
+    let intro = Label::new(Some("The original KSE 3.3.7a editor and its Perl libraries guided this independent Linux rewrite."));
+    intro.set_wrap(true);
+    intro.set_xalign(0.0);
+    content.append(&intro);
+    let contributors = Panel::new(Vertical, 0);
+    contributors.add_css_class("fields");
+    for (name, role) in [
+        ("tk102", "Created KSE and its programming libraries."),
+        (
+            "Fair Strides",
+            "Continued development and maintenance of KSE.",
+        ),
+        ("Darth333", "Added sound set editing."),
+        ("Chev Chelios", "Created KPF to locate game installations."),
+        (
+            "Pazuzu156",
+            "Redesigned KPF and created and hosted the original KSE updater and mirror.",
+        ),
+    ] {
+        let row = Panel::new(Vertical, 2);
+        row.add_css_class("record");
+        row.append(&label(name, "heading"));
+        let detail = Label::new(Some(role));
+        detail.set_xalign(0.0);
+        detail.set_wrap(true);
+        detail.add_css_class("subtitle");
+        row.append(&detail);
+        contributors.append(&row);
+    }
+    content.append(&contributors);
+    let link = gtk::LinkButton::with_label(
+        "https://www.nexusmods.com/kotor/mods/103",
+        "View the original KSE on Nexus Mods",
+    );
+    link.set_halign(Align::Start);
+    content.append(&link);
+    dialog.add_button("Close", ResponseType::Close);
+    dialog.connect_response(|d, _| d.close());
+    dialog
+}
+
 // Keep update messages separate from the save status and never restart an editing session.
 fn check_updates(button: &Button, message: &Label, manual: bool) {
     button.set_sensitive(false);
@@ -1084,7 +1147,7 @@ fn gtk_edit_and_save() {
         .build();
     app.register(None::<&gtk::gio::Cancellable>).unwrap();
     let ui = Ui::start(&app, None);
-    fn snapshot(ui: &Ui, name: &str) {
+    fn snapshot(w: &impl IsA<gtk::Window>, name: &str) {
         let ctx = glib::MainContext::default();
         for _ in 0..16 {
             while ctx.pending() {
@@ -1093,7 +1156,7 @@ fn gtk_edit_and_save() {
             std::thread::sleep(std::time::Duration::from_millis(12));
         }
         if let Some(dir) = std::env::var_os("KSE_SCREENSHOTS") {
-            let w = &ui.window;
+            let w = w.as_ref();
             let paint = gtk::WidgetPaintable::new(Some(w));
             let snap = gtk::Snapshot::new();
             paint.snapshot(&snap, w.width() as f64, w.height() as f64);
@@ -1104,7 +1167,13 @@ fn gtk_edit_and_save() {
                 .unwrap()
         }
     }
-    snapshot(&ui, "home");
+    snapshot(&ui.window, "home");
+    let credits = credits_dialog(&ui.window);
+    credits.present();
+    snapshot(&credits, "credits");
+    assert!(credits.is_visible());
+    credits.response(ResponseType::Close);
+    assert!(!credits.is_visible());
     ui.choose(Folder::Open);
     {
         let dialog = ui.chooser.borrow().as_ref().unwrap().clone();
@@ -1112,11 +1181,11 @@ fn gtk_edit_and_save() {
         dialog
             .set_current_folder(Some(&gtk::gio::File::for_path(&slot)))
             .unwrap();
-        snapshot(&ui, "chooser");
+        snapshot(&ui.window, "chooser");
         dialog.response(ResponseType::Accept);
     }
     assert!(ui.save.borrow().is_some());
-    snapshot(&ui, "overview");
+    snapshot(&ui.window, "overview");
     let entry = ui
         .fields
         .first_child()
@@ -1148,7 +1217,7 @@ fn gtk_edit_and_save() {
             p.title(&ui.save.borrow().as_ref().unwrap().docs, &ui.cat.borrow())
         );
     }
-    snapshot(&ui, "player");
+    snapshot(&ui.window, "player");
     ui.navigate(Page::Variables);
     let switch = ui
         .fields
