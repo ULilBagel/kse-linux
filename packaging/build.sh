@@ -62,8 +62,17 @@ mkdir -p artifacts
 output=KSE-Linux-x86_64.AppImage
 mksquashfs "$app" "$work/data.squashfs" -noappend -no-xattrs -all-root \
     -comp zstd -Xcompression-level 19 -b 1M -processors 4 -no-progress -mkfs-time 0 -all-time 0
-cat "$cache/runtime-x86_64" "$work/data.squashfs" > "$work/$output"
+python3 packaging/embed-update.py "$cache/runtime-x86_64" "$work/runtime"
+cat "$work/runtime" "$work/data.squashfs" > "$work/$output"
 chmod +x "$work/$output"
 "$work/$output" --appimage-extract-and-run --version
-mv "$work/$output" "artifacts/$output"
-(cd artifacts && sha256sum "$output" > "$output.sha256")
+[[ $("$work/$output" --appimage-updateinfo) == "$(cat packaging/update-info)" ]]
+version=$(target/release/kse-linux --version | cut -d " " -f2)
+dpkg-deb -x "$cache/zsync.deb" "$work/tools"
+(
+    cd "$work"
+    sha256sum "$output" > "$output.sha256"
+    tools/usr/bin/zsyncmake -u "https://github.com/ULilBagel/kse-linux/releases/download/v$version/$output" \
+        -o "$output.zsync" "$output"
+)
+mv "$work/$output" "$work/$output.sha256" "$work/$output.zsync" artifacts/

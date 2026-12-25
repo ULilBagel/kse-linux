@@ -6,7 +6,7 @@ A native Rust and GTK4 editor for PC saves from Knights of the Old Republic I an
 
 ## Run the AppImage
 
-Download [KSE-Linux-x86_64.AppImage](artifacts/KSE-Linux-x86_64.AppImage) and its [SHA-256 checksum](artifacts/KSE-Linux-x86_64.AppImage.sha256) into the same directory. From a checkout, these are in `artifacts/`. In that directory, run the following commands.
+Download [KSE-Linux-x86_64.AppImage](https://github.com/ULilBagel/kse-linux/releases/latest/download/KSE-Linux-x86_64.AppImage) and its [SHA-256 checksum](https://github.com/ULilBagel/kse-linux/releases/latest/download/KSE-Linux-x86_64.AppImage.sha256) into the same directory. From a checkout, these are in `artifacts/`. In that directory, run the following commands.
 
 ```sh
 sha256sum -c KSE-Linux-x86_64.AppImage.sha256
@@ -25,6 +25,22 @@ An optional directory argument opens a save directly.
 ```sh
 ./KSE-Linux-x86_64.AppImage "/path/to/saves/000001 - My Save"
 ```
+
+## Automatic updates
+
+**Upgrading from v0.1.0 requires one manual download.** Starting with v0.2.0, launch the AppImage from a writable directory you own. The editor checks [the latest stable GitHub release](https://github.com/ULilBagel/kse-linux/releases/latest) in the background each time it opens. It requests release metadata over HTTPS and downloads the full x86-64 image only when its version is newer. Save files and game paths stay on your computer.
+
+The updater checks the asset name, size, AppImage marker and GitHub-reported SHA-256 digest before replacing the executable by rename. It trusts this repository and GitHub’s release metadata. A successful update takes effect the next time you open the editor. Offline or failed checks leave the current version usable. Hover over the update button for the last result or click it to retry. Builds launched directly from Cargo do not update themselves.
+
+```sh
+./KSE-Linux-x86_64.AppImage --check-update
+./KSE-Linux-x86_64.AppImage --update
+KSE_NO_UPDATE=1 ./KSE-Linux-x86_64.AppImage
+```
+
+The last command skips the automatic check for that launch. To roll back, close the editor and rename the adjacent `.AppImage.previous` file back to its original name. Start with `KSE_NO_UPDATE=1` to stay on the earlier version. The backup contains the previous executable only. Save backups are separate.
+
+The AppImage also includes [GitHub Releases update metadata](https://github.com/AppImage/AppImageSpec/blob/master/draft.md#github-releases) and a matching `.zsync` release asset for external update tools. If you prefer an external manager, set `KSE_NO_UPDATE=1` in your launcher.
 
 ## Edit a save
 
@@ -68,7 +84,7 @@ The main tests cover binary formats, game data and overrides, nested archives, l
 
 ## Rebuild the AppImage
 
-From the project root on an x86-64 Linux system with the Rust build dependencies above, install Bash, Python 3, curl, dpkg, glib-compile-schemas and squashfs-tools with Zstandard support. Run the packaging script.
+From the project root on an x86-64 Linux system with the Rust build dependencies above, install Bash, Python 3, curl, dpkg, binutils, glib-compile-schemas and squashfs-tools with Zstandard support. Run the packaging script.
 
 ```sh
 ./packaging/build.sh
@@ -76,4 +92,14 @@ From the project root on an x86-64 Linux system with the Rust build dependencies
 ./artifacts/KSE-Linux-x86_64.AppImage --appimage-extract-and-run --version
 ```
 
-The script verifies downloads by SHA-256 and caches them in `target/appimage/cache`. The build uses [AppImage's type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad5) and Debian 12 packages listed in [packaging/debian.lock](packaging/debian.lock). The lock was generated from the signed Debian Bookworm amd64 package index. The image includes the package manifest and Debian copyright files under `usr/share/doc`. Rebuilding replaces the tracked AppImage and checksum. Review changes to both files before committing.
+The script verifies downloads by SHA-256 and caches them in `target/appimage/cache`. The build uses [AppImage's type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad5) and Debian 12 packages listed in [packaging/debian.lock](packaging/debian.lock). The lock was generated from the signed Debian Bookworm amd64 package index. The image includes the package manifest and Debian copyright files under `usr/share/doc`. Rebuilding replaces the tracked AppImage, checksum and zsync manifest. Review all three before committing.
+
+## Publish an update
+
+Bump the package version in Cargo.toml, refresh Cargo.lock with `cargo build`, run the tests and rebuild the AppImage. Commit the source and generated artifacts together and push to main. With the GitHub CLI authenticated as a maintainer, run the following from a clean checkout, substituting the new version and a notes file outside the working tree.
+
+```sh
+./packaging/release.sh v0.2.1 /path/to/release-notes.md
+```
+
+The script checks the pushed commit, embedded version and metadata, creates a draft, uploads the AppImage, checksum and zsync manifest, then verifies the uploaded digests before publishing. Only published stable releases marked latest are delivered. Ordinary commits and prereleases do not trigger updates.

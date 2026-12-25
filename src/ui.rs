@@ -170,6 +170,21 @@ impl Ui {
         let footer = label("", "foot");
         footer.set_selectable(true);
         footer.set_focusable(false);
+        if let Some(image) = crate::update::running_image() {
+            let button = Button::from_icon_name("software-update-available-symbolic");
+            button.set_tooltip_text(Some("Check for and install updates"));
+            head.pack_end(&button);
+            let message = label("", "foot");
+            message.set_visible(false);
+            layout.append(&message);
+            let note = message.clone();
+            button.connect_clicked(move |b| check_updates(b, &note, true));
+            if std::env::var_os("KSE_NO_UPDATE").is_none()
+                && !image.as_os_str().as_encoded_bytes().ends_with(b".previous")
+            {
+                check_updates(&button, &message, false);
+            }
+        }
         layout.append(&footer);
         let rail = Panel::new(Vertical, 3);
         rail.add_css_class("rail");
@@ -1008,6 +1023,35 @@ impl Ui {
         dlg.present()
     }
 }
+// Keep update messages separate from the save status and never restart an editing session.
+fn check_updates(button: &Button, message: &Label, manual: bool) {
+    button.set_sensitive(false);
+    button.set_tooltip_text(Some("Checking GitHub for updates…"));
+    if manual {
+        message.set_text("Checking GitHub for updates…");
+        message.set_visible(true)
+    }
+    let button = button.clone();
+    let message = message.clone();
+    glib::spawn_future_local(async move {
+        let result = gtk::gio::spawn_blocking(|| crate::update::run(true))
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("Update worker stopped")));
+        let installed = matches!(result, Ok(crate::update::Status::Installed(_)));
+        let text = match result {
+            Ok(status) => status.to_string(),
+            Err(err) => format!("Update check failed · {err:#}"),
+        };
+        button.set_sensitive(!installed);
+        button.set_tooltip_text(Some(&text));
+        if manual || installed {
+            message.set_text(&text);
+            message.set_tooltip_text(Some(&text));
+            message.set_visible(true);
+        }
+    });
+}
+
 pub fn run(path: Option<PathBuf>) {
     glib::set_application_name("KotOR Save Editor");
     let app = gtk::Application::builder()
