@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=KotOR Save Editor
+Comment=Edit Knights of the Old Republic I and II save folders
+Exec=kse-linux %f
+Icon=io.github.kse_linux.Editor
+Type=Application
+Terminal=false
+Categories=Utility;
+StartupWMClass=kse-linux

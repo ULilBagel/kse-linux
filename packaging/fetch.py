@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Fetch hash-pinned inputs into the ignored build cache, without installing them."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+here = Path(__file__).resolve().parent
+cache = here.parent / "target/appimage/cache"
+cache.mkdir(parents=True, exist_ok=True)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fetch(spec):
+    sha, url, filename = spec
+    dest = cache / filename
+    if dest.exists() and digest(dest) == sha:
+        return
+    with TemporaryDirectory(dir=cache) as tmp:
+        part = Path(tmp) / filename
+        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
+                        "-H", "Accept: application/octet-stream", "--retry", "3", "--proto", "=https", "-o", part, url], check=True)
+        if digest(part) != sha:
+            raise RuntimeError(f"Wrong SHA-256 for {filename}")
+        part.replace(dest)
+
+
+inputs = [("617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46",
+           "https://api.github.com/repos/AppImage/type2-runtime/releases/assets/657374641",
+           "runtime-x86_64")]
+for line in (here / "debian.lock").read_text().splitlines():
+    sha, path = line.split()
+    inputs.append((sha, "https://deb.debian.org/debian/" + path, Path(path).name))
+with ThreadPoolExecutor(max_workers=6) as pool:
+    list(pool.map(fetch, inputs))
+print(f"Verified {len(inputs)} packaging inputs")

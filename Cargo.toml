@@ -1,0 +1,18 @@
+[package]
+name = "kse-linux"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Native GTK4 save editor for Knights of the Old Republic I and II"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.9", features = ["v4_8"] }
+anyhow = "1"
+encoding_rs = "0.8"
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

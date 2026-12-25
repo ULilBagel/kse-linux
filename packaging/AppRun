@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+base=${APPDIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)}
+lib="$base/usr/lib"
+export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export XDG_DATA_DIRS="$base/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export GSETTINGS_SCHEMA_DIR="$base/usr/share/glib-2.0/schemas"
+export GTK_EXE_PREFIX="$base/usr"
+export GTK_PATH="$lib/gtk-4.0"
+export GIO_MODULE_DIR="$lib/gio/modules"
+export GSETTINGS_BACKEND=memory
+export GDK_PIXBUF_MODULEDIR="$lib/loaders"
+# The SVG loader path changes with every AppImage mount.
+cache=$(mktemp "${TMPDIR:-/tmp}/kse-loaders.XXXXXXXX")
+trap 'rm -f -- "$cache"' EXIT
+"$lib/gdk-pixbuf-query-loaders" "$lib/loaders/libpixbufloader-svg.so" > "$cache"
+export GDK_PIXBUF_MODULE_FILE="$cache"
+"$base/usr/bin/kse-linux" "$@"
