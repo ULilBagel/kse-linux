@@ -6,7 +6,7 @@ Thank you to **Darth333**, **Chev Chelios**, and **Pazuzu156** for their contrib
 
 The Linux build includes no Windows executables, game data, or save files.
 
-![Overview of a generated save slot](screenshots/overview.png)
+![Overview of a generated save slot](screenshots/overview_2.png)
 
 ## Run the AppImage
 
