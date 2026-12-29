@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "kse-linux"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "encoding_rs",
