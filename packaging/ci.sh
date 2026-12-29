@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . packaging/container.env
 engine=$(command -v podman || command -v docker) || { echo "Install Podman or Docker" >&2; exit 1; }
-"$engine" run --rm -v "$PWD:/src" -w /src -e packages="$packages" \
+"$engine" run --rm -v "$PWD:/src" -w /src -e packages="$packages" -e GITHUB_TOKEN \
     -e CARGO_TARGET_DIR=/src/target/container "$image" sh -euc '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq

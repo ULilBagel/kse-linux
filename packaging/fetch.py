@@ -2,6 +2,7 @@
 """Fetch hash-pinned inputs into the ignored build cache, without installing them."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -22,8 +23,11 @@ def fetch(spec):
         return
     with TemporaryDirectory(dir=cache) as tmp:
         part = Path(tmp) / filename
-        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location",
-                        "-H", "Accept: application/octet-stream", "--retry", "3", "--proto", "=https", "-o", part, url], check=True)
+        # Shared CI addresses exhaust GitHub's anonymous API limit. curl drops the token on redirect.
+        token = os.environ.get("GITHUB_TOKEN") if url.startswith("https://api.github.com/") else None
+        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "-H", "@-",
+                        "-H", "Accept: application/octet-stream", "--retry", "3", "--proto", "=https", "-o", part, url],
+                       input=f"Authorization: Bearer {token}\n" if token else "", text=True, check=True)
         if digest(part) != sha:
             raise RuntimeError(f"Wrong SHA-256 for {filename}")
         part.replace(dest)
