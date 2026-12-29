@@ -23,10 +23,12 @@ def fetch(spec):
         return
     with TemporaryDirectory(dir=cache) as tmp:
         part = Path(tmp) / filename
+        # Retry refused or stalled connections instead of failing or waiting without limit.
         # Shared CI addresses exhaust GitHub's anonymous API limit. curl drops the token on redirect.
         token = os.environ.get("GITHUB_TOKEN") if url.startswith("https://api.github.com/") else None
         subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "-H", "@-",
-                        "-H", "Accept: application/octet-stream", "--retry", "3", "--proto", "=https", "-o", part, url],
+                        "-H", "Accept: application/octet-stream", "--retry", "3", "--retry-all-errors", "--retry-max-time", "180", "--connect-timeout", "20",
+                        "--speed-limit", "1024", "--speed-time", "30", "--proto", "=https", "-o", part, url],
                        input=f"Authorization: Bearer {token}\n" if token else "", text=True, check=True)
         if digest(part) != sha:
             raise RuntimeError(f"Wrong SHA-256 for {filename}")
