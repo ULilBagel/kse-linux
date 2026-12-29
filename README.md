@@ -121,3 +121,11 @@ git push origin v0.2.2
 ```
 
 The workflow runs `packaging/ci.sh`, which tests and packages in a fresh copy of the pinned container. It then runs `packaging/release.sh`, which checks the tag, embedded version and metadata, creates a draft, uploads the AppImage, checksum and zsync manifest, then verifies the uploaded digests before publishing. A failed run leaves at most an unpublished draft. Starting the workflow by hand from the Actions tab builds and tests without publishing and keeps the AppImage as a workflow artifact. `./packaging/ci.sh` runs the same build locally with Podman or Docker. Only published stable releases marked latest are delivered. Ordinary commits and prereleases do not trigger updates.
+
+## License
+
+Copyright (C) 2026 ULilBagel
+
+KotOR Save Editor for Linux is free software. You can redistribute it and modify it under the terms of the [GNU General Public License, version 3](LICENSE), as published by the Free Software Foundation. It is distributed without any warranty, including the implied warranties of merchantability and fitness for a particular purpose.
+
+The original [KotOR Savegame Editor](https://github.com/Fair-Strides/KotOR-Save-Editor) that this rewrite is based on is also published under version 3 of that license. The AppImage contains a copy at `usr/share/doc/kse-linux/LICENSE`, next to the copyright files of the bundled Debian libraries. The Rust crates it links are under MIT, Apache 2.0, ISC, BSD and similar permissive terms.

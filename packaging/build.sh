@@ -33,6 +33,7 @@ cp -a "$sys/usr/share/glib-2.0" "$share/"
 glib-compile-schemas "$share/glib-2.0/schemas"
 cp packaging/debian.lock "$share/doc/"
 install -Dm644 CREDITS.md "$share/doc/kse-linux/CREDITS.md"
+install -Dm644 LICENSE "$share/doc/kse-linux/LICENSE"
 for copyright in "$sys"/usr/share/doc/*/copyright; do
     pkg=$(basename "$(dirname "$copyright")")
     install -Dm644 "$copyright" "$share/doc/$pkg/copyright"
