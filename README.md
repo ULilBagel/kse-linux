@@ -57,7 +57,7 @@ The AppImage also includes [GitHub Releases update metadata](https://github.com/
 ## Supported edits
 
 - Save name, play time in seconds, cheats flag, credits, party XP, components and chemicals, plus savegame screenshot preview (`Screen.tga`) and Nintendo Switch (Aspyr zlib) format conversion.
-- Current area player coordinates (`X`, `Y`, `Z`) and door properties (`Locked`, `KeyRequired`, `OpenLockDC`, `Conversation`).
+- Current area player coordinates (`X`, `Y`, `Z`), door properties (`Locked`, `KeyRequired`, `OpenLockDC`, `Conversation`), and placeable, store, and creature inventories (including creature `Dropable` flags).
 - Player and companion names, hit and Force points, experience, alignment, minimum health, appearance, portrait, gender, sound set and companion influence.
 - Attributes, skills, classes, levels, feats, Force powers and replacement of equipped gear.
 - Active companions, availability, journal entries, numeric and Boolean globals, inventory quantities, adding and removing items.

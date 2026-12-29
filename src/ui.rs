@@ -2,7 +2,7 @@ use crate::{
     catalog::Catalog,
     edit::{Collection, Field},
     gff::Gff,
-    pages::{character, Action, Page, Tab},
+    pages::{character, Action, AreaTab, Page, Tab},
     save::{child, discover, root, Part::*, Save, INFO},
 };
 use anyhow::{ensure, Context, Result};
@@ -168,7 +168,7 @@ impl Ui {
     fn start(app: &gtk::Application, path: Option<&Path>) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("KotOR Save Editor")
+            .title(format!("KotOR Save Editor v{}", env!("CARGO_PKG_VERSION")))
             .default_width(980)
             .default_height(710)
             .build();
@@ -421,7 +421,10 @@ impl Ui {
         outer.set_margin_bottom(24);
         let hero = Panel::new(Vertical, 12);
         hero.add_css_class("hero");
-        let brand = label("KSE   /   LINUX", "eyebrow");
+        let brand = label(
+            &format!("KSE   /   LINUX   ·   v{}", env!("CARGO_PKG_VERSION")),
+            "eyebrow",
+        );
         brand.set_margin_start(0);
         hero.append(&brand);
         hero.append(&label("KotOR Save Editor", "title"));
@@ -663,7 +666,11 @@ impl Ui {
         clear(&self.main);
         let info = root(d, Info).unwrap();
         self.rail.append(&label(
-            if save.tsl() { "KOTOR  II" } else { "KOTOR" },
+            &format!(
+                "{}   ·   v{}",
+                if save.tsl() { "KOTOR II" } else { "KOTOR" },
+                env!("CARGO_PKG_VERSION")
+            ),
             "eyebrow",
         ));
         let name = info.text("SAVEGAMENAME");
@@ -679,7 +686,10 @@ impl Ui {
             l.set_max_width_chars(18);
             line.append(&l);
             b.set_child(Some(&line));
-            if page == p || matches!((page,p),(Page::Character(a,_),Page::Character(b,_)) if a==b) {
+            if page == p
+                || matches!((page,p),(Page::Character(a,_),Page::Character(b,_)) if a==b)
+                || matches!((page, p), (Page::Area(_), Page::Area(_)))
+            {
                 b.add_css_class("current")
             }
             self.rail.append(&b)
@@ -688,7 +698,7 @@ impl Ui {
         if d.contains_key(&Area)
             || root(d, Player).is_some_and(|p| p.get("XPosition").is_some())
         {
-            nav(Page::Area, "mark-location-symbolic")
+            nav(Page::Area(AreaTab::Doors), "mark-location-symbolic")
         }
         if d.contains_key(&Party) {
             nav(Page::PartyList, "system-users-symbolic");
@@ -751,6 +761,24 @@ impl Ui {
                 self.main.append(&l);
             }
         }
+        if let Page::Area(tab) = page {
+            let tabs = Panel::new(Horizontal, 0);
+            tabs.add_css_class("linked");
+            for (t, text) in [
+                (AreaTab::Doors, "Position & doors"),
+                (AreaTab::Placeables, "Placeables"),
+                (AreaTab::Stores, "Stores"),
+                (AreaTab::Creatures, "Creatures"),
+            ] {
+                let b = button(text, act!(ui, ui.navigate(Page::Area(t))));
+                b.set_hexpand(true);
+                if tab == t {
+                    b.add_css_class("suggested-action")
+                }
+                tabs.append(&b)
+            }
+            self.main.append(&tabs)
+        }
         if let Page::Character(p, tab) = page {
             let tabs = Panel::new(Horizontal, 0);
             tabs.add_css_class("linked");
@@ -771,7 +799,7 @@ impl Ui {
         }
         if matches!(
             page,
-            Page::Area
+            Page::Area(_)
                 | Page::Variables
                 | Page::Bag
                 | Page::Journal
@@ -1114,6 +1142,10 @@ fn credits_dialog(parent: &gtk::ApplicationWindow) -> gtk::Dialog {
     content.add_css_class("panel");
     content.set_spacing(12);
     content.append(&label("KotOR Savegame Editor", "title"));
+    content.append(&label(
+        &format!("KSE-Linux v{}", env!("CARGO_PKG_VERSION")),
+        "subtitle",
+    ));
     let intro = Label::new(Some("The original KSE 3.3.7a editor and its Perl libraries guided this independent Linux rewrite."));
     intro.set_wrap(true);
     intro.set_xalign(0.0);
@@ -1131,6 +1163,10 @@ fn credits_dialog(parent: &gtk::ApplicationWindow) -> gtk::Dialog {
         (
             "Pazuzu156",
             "Redesigned KPF and created and hosted the original KSE updater and mirror.",
+        ),
+        (
+            "nadrino",
+            "Documented and implemented Aspyr/Switch zlib compression, screenshot previews, and current-area editing.",
         ),
     ] {
         let row = Panel::new(Vertical, 2);
@@ -1216,6 +1252,10 @@ fn gtk_edit_and_save() {
         .build();
     app.register(None::<&gtk::gio::Cancellable>).unwrap();
     let ui = Ui::start(&app, None);
+    assert!(ui
+        .window
+        .title()
+        .is_some_and(|t| t.contains(env!("CARGO_PKG_VERSION"))));
     fn snapshot(w: &impl IsA<gtk::Window>, name: &str) {
         let ctx = glib::MainContext::default();
         for _ in 0..16 {
@@ -1269,7 +1309,10 @@ fn gtk_edit_and_save() {
     assert!(ui.pending());
     assert!(ui.save_btn.is_sensitive());
     for p in [
-        Page::Area,
+        Page::Area(AreaTab::Doors),
+        Page::Area(AreaTab::Placeables),
+        Page::Area(AreaTab::Stores),
+        Page::Area(AreaTab::Creatures),
         Page::Journal,
         Page::Bag,
         Page::Variables,

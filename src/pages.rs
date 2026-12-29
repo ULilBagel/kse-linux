@@ -1,6 +1,7 @@
 use crate::{
     catalog::Catalog,
     edit::{
+        AreaKind,
         Collection::{self, *},
         Field::{self, *},
     },
@@ -12,9 +13,17 @@ use crate::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AreaTab {
+    Doors,
+    Placeables,
+    Stores,
+    Creatures,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Overview,
-    Area,
+    Area(AreaTab),
     PartyList,
     Journal,
     Bag,
@@ -110,7 +119,7 @@ impl Page {
     pub fn title(self, d: &Docs, cat: &Catalog) -> String {
         match self {
             Self::Overview => "Overview",
-            Self::Area => "Current area",
+            Self::Area(_) => "Current area",
             Self::PartyList => "Party",
             Self::Journal => "Quests",
             Self::Bag => "Inventory",
@@ -160,7 +169,7 @@ impl Page {
                     direct(p, k, t)
                 }
             }
-            Self::Area => {
+            Self::Area(AreaTab::Doors) => {
                 for (k, t) in [
                     ("XPosition", "Player X position"),
                     ("YPosition", "Player Y position"),
@@ -185,6 +194,68 @@ impl Page {
                                     .edit(Nested(Area, "Door List", i, key.into()));
                                 row.toggle = toggle;
                                 rows.push(row);
+                            }
+                        }
+                    }
+                }
+            }
+            Self::Area(tab) => {
+                let (kind, fallback) = match tab {
+                    AreaTab::Placeables => (AreaKind::Placeables, "Placeable"),
+                    AreaTab::Stores => (AreaKind::Stores, "Store"),
+                    AreaTab::Creatures => (AreaKind::Creatures, "Creature"),
+                    AreaTab::Doors => unreachable!(),
+                };
+                if let Some(area) = root(d, Area) {
+                    for (ci, container) in area.list(kind.list_key()).iter().enumerate() {
+                        if kind == AreaKind::Placeables
+                            && container.get("ItemList").is_none()
+                            && container.text("HasInventory") != "1"
+                        {
+                            continue;
+                        }
+                        let loc_name = match kind {
+                            AreaKind::Creatures => cat.localized(container, "FirstName"),
+                            _ => cat.localized(container, "LocName"),
+                        };
+                        let name = [
+                            loc_name,
+                            container.text("Tag"),
+                            container.text("TemplateResRef"),
+                            container.text("ResRef"),
+                        ]
+                        .into_iter()
+                        .find(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("{fallback} #{ci}"));
+                        let items = container.list("ItemList");
+                        let tag = container.text("Tag");
+                        let count_label = if items.len() == 1 {
+                            "1 item".to_string()
+                        } else {
+                            format!("{} items", items.len())
+                        };
+                        let detail = if tag.is_empty() || tag == name {
+                            count_label
+                        } else {
+                            format!("{count_label} · {tag}")
+                        };
+                        rows.push(
+                            Row::new(&name, detail)
+                                .action(Action::Add(AreaItems(kind, ci))),
+                        );
+                        for (ii, item) in items.iter().enumerate() {
+                            let label = format!("{name} — {}", item_name(item, cat));
+                            rows.push(
+                                Row::new(&label, format!("Quantity   {}", item.text("Tag")))
+                                    .edit(AreaItem(kind, ci, ii, "StackSize"))
+                                    .action(Action::Remove(AreaItems(kind, ci), ii)),
+                            );
+                            if kind == AreaKind::Creatures && item.get("Dropable").is_some() {
+                                rows.push(
+                                    Row::new(format!("{label} · Dropable"), "Drops on defeat")
+                                        .edit(AreaItem(kind, ci, ii, "Dropable"))
+                                        .toggle(),
+                                );
                             }
                         }
                     }

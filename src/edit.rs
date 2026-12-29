@@ -8,6 +8,22 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AreaKind {
+    Placeables,
+    Stores,
+    Creatures,
+}
+impl AreaKind {
+    pub fn list_key(self) -> &'static str {
+        match self {
+            Self::Placeables => "Placeable List",
+            Self::Stores => "StoreList",
+            Self::Creatures => "Creature List",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Collection {
     Members,
@@ -17,6 +33,7 @@ pub enum Collection {
     Powers(Part, usize),
     Items,
     Equipment(Part),
+    AreaItems(AreaKind, usize),
 }
 use Collection::*;
 impl Collection {
@@ -29,6 +46,7 @@ impl Collection {
             Powers(p, _) => (p, "KnownList0"),
             Items => (Inventory, "ItemList"),
             Equipment(p) => (p, "Equip_ItemList"),
+            AreaItems(..) => (Area, "ItemList"),
         }
     }
     pub fn list(self, docs: &Docs) -> &[Node] {
@@ -41,6 +59,11 @@ impl Collection {
                 return &[];
             };
             n = class;
+        } else if let AreaItems(kind, i) = self {
+            let Some(container) = n.list(kind.list_key()).get(i) else {
+                return &[];
+            };
+            n = container;
         }
         n.list(k)
     }
@@ -52,6 +75,14 @@ impl Collection {
                 .list_mut("ClassList")?
                 .get_mut(i)
                 .context("Missing class")?;
+        } else if let AreaItems(kind, i) = self {
+            n = n
+                .list_mut(kind.list_key())?
+                .get_mut(i)
+                .context("Missing area container")?;
+            if n.get(k).is_none() {
+                n.set(k, Value::List(vec![]));
+            }
         }
         n.list_mut(k)
     }
@@ -62,7 +93,7 @@ impl Collection {
             Feats(_) => "feat",
             Classes(_) => "classes",
             Powers(..) => "spells",
-            Items | Equipment(_) => "items",
+            Items | Equipment(_) | AreaItems(..) => "items",
         }
     }
     pub fn caption(self) -> &'static str {
@@ -72,7 +103,7 @@ impl Collection {
             Feats(_) => "Add feat",
             Classes(_) => "Add class",
             Powers(..) => "Add power",
-            Items => "Add item",
+            Items | AreaItems(..) => "Add item",
             Equipment(_) => "Replace equipment",
         }
     }
@@ -165,7 +196,7 @@ impl Collection {
                 n.id = ty;
                 n.set(k, Value::number(2, num as i32));
             }
-            Items => n = cat.item(id, tsl)?,
+            Items | AreaItems(..) => n = cat.item(id, tsl)?,
             Equipment(_) => bail!("Select an equipment slot first"),
         }
         self.list_mut(docs)?.push(n);
@@ -238,6 +269,7 @@ fn set_caster(n: &mut Node, cat: &Catalog) -> Result<()> {
 pub enum Field {
     Direct(Part, &'static str),
     Nested(Part, &'static str, usize, String),
+    AreaItem(AreaKind, usize, usize, &'static str),
     Global(bool, usize),
 }
 impl Field {
@@ -245,6 +277,13 @@ impl Field {
         match self {
             Self::Direct(p, k) => root(docs, *p)?.get(k)?.text(),
             Self::Nested(p, l, i, k) => root(docs, *p)?.list(l).get(*i)?.get(k)?.text(),
+            Self::AreaItem(kind, ci, ii, k) => root(docs, Area)?
+                .list(kind.list_key())
+                .get(*ci)?
+                .list("ItemList")
+                .get(*ii)?
+                .get(k)?
+                .text(),
             Self::Global(flag, i) => {
                 let Value::Raw(13, b) =
                     root(docs, Globals)?.get(if *flag { "ValBoolean" } else { "ValNumber" })?
@@ -311,6 +350,22 @@ impl Field {
                 if k == "Class" {
                     set_caster(n, cat)?
                 }
+            }
+            Self::AreaItem(kind, ci, ii, k) => {
+                if *k == "StackSize" {
+                    ensure!(s.parse::<u16>()? > 0, "Value must be positive")
+                }
+                if *k == "Dropable" {
+                    ensure!(s.parse::<u8>()? <= 1, "Use 0 or 1")
+                }
+                let n = root_mut(docs, Area)?
+                    .list_mut(kind.list_key())?
+                    .get_mut(*ci)
+                    .context("Area container no longer present")?
+                    .list_mut("ItemList")?
+                    .get_mut(*ii)
+                    .context("Item no longer present")?;
+                n.edit(k, s)?;
             }
             Self::Global(flag, i) => {
                 let Value::Raw(13, b) = root_mut(docs, Globals)?.get_mut(if *flag {

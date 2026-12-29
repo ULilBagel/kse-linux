@@ -182,20 +182,90 @@ pub fn fixture(path: &Path, tsl: bool) -> Result<()> {
     );
     let git = node(
         u32::MAX,
-        vec![(
-            "Door List",
-            List(vec![node(
-                8,
-                vec![
-                    ("Tag", string("dan_enclave_door")),
-                    ("TemplateResRef", resref("dan_door01")),
-                    ("Locked", Value::number(0, 1)),
-                    ("KeyRequired", Value::number(0, 1)),
-                    ("OpenLockDC", Value::number(0, 25)),
-                    ("Conversation", resref("door_dlg")),
-                ],
-            )]),
-        )],
+        vec![
+            (
+                "Door List",
+                List(vec![node(
+                    8,
+                    vec![
+                        ("Tag", string("dan_enclave_door")),
+                        ("TemplateResRef", resref("dan_door01")),
+                        ("Locked", Value::number(0, 1)),
+                        ("KeyRequired", Value::number(0, 1)),
+                        ("OpenLockDC", Value::number(0, 25)),
+                        ("Conversation", resref("door_dlg")),
+                    ],
+                )]),
+            ),
+            (
+                "Placeable List",
+                List(vec![
+                    node(
+                        9,
+                        vec![
+                            ("Tag", string("dan_footlocker")),
+                            ("LocName", loc("Footlocker")),
+                            ("HasInventory", Value::number(0, 1)),
+                            (
+                                "ItemList",
+                                List(vec![node(
+                                    0,
+                                    vec![
+                                        ("Tag", string("medpack")),
+                                        ("LocalizedName", loc("Medpac")),
+                                        ("StackSize", Value::number(2, 2)),
+                                    ],
+                                )]),
+                            ),
+                        ],
+                    ),
+                    node(9, vec![("Tag", string("dan_torch"))]),
+                ]),
+            ),
+            (
+                "StoreList",
+                List(vec![node(
+                    11,
+                    vec![
+                        ("Tag", string("dan_merchant")),
+                        ("LocName", loc("Crattis Yurkal")),
+                        (
+                            "ItemList",
+                            List(vec![node(
+                                0,
+                                vec![
+                                    ("Tag", string("vibroblade")),
+                                    ("LocalizedName", loc("Vibroblade")),
+                                    ("StackSize", Value::number(2, 3)),
+                                ],
+                            )]),
+                        ),
+                    ],
+                )]),
+            ),
+            (
+                "Creature List",
+                List(vec![node(
+                    4,
+                    vec![
+                        ("Tag", string("dan_kath_hound")),
+                        ("FirstName", loc("Kath Hound")),
+                        (
+                            "ItemList",
+                            List(vec![node(
+                                0,
+                                vec![
+                                    ("Tag", string("g_i_medeqpmnt01")),
+                                    ("LocalizedName", loc("Medpac")),
+                                    ("StackSize", Value::number(2, 1)),
+                                    ("Dropable", Value::number(0, 0)),
+                                ],
+                            )]),
+                        ),
+                    ],
+                )]),
+            ),
+        ],
     );
     let nested = erf(vec![
         ("module", 2014, gff(b"IFO V3.2", ifo)),
@@ -602,6 +672,71 @@ fn switch_aspyr_compression_round_trip_and_conversion() -> Result<()> {
     assert_eq!(
         Direct(Party, "PT_GOLD").read(&final_save.docs).as_deref(),
         Some("9999")
+    );
+    Ok(())
+}
+
+#[test]
+fn area_placeables_stores_and_creatures_round_trip() -> Result<()> {
+    use crate::edit::AreaKind;
+    let temp = tempfile::tempdir()?;
+    let slot = temp.path().join("0004");
+    fixture(&slot, false)?;
+
+    // Build a minimal Override item template so we can test adding an item to an area container.
+    let game = temp.path().join("game");
+    fs::create_dir_all(game.join("Override"))?;
+    let uti = node(
+        u32::MAX,
+        vec![
+            ("Tag", string("stims")),
+            ("LocalizedName", loc("Adrenal Strength")),
+            ("BaseItem", Value::number(5, 0)),
+            ("StackSize", Value::number(2, 1)),
+        ],
+    );
+    fs::write(game.join("Override/stims.uti"), gff(b"UTI V3.2", uti))?;
+    let cat = Catalog::load(&game)?;
+
+    let mut save = Save::open(&slot)?;
+    // Edit placeable item quantity and add a new item from template
+    AreaItem(AreaKind::Placeables, 0, 0, "StackSize").write(&mut save.docs, &cat, "7")?;
+    AreaItems(AreaKind::Placeables, 0).add(&mut save.docs, &cat, "stims", false)?;
+    // Remove store's only item
+    AreaItems(AreaKind::Stores, 0).remove(&mut save.docs, 0)?;
+    // Mark creature's item dropable and raise its quantity
+    AreaItem(AreaKind::Creatures, 0, 0, "Dropable").write(&mut save.docs, &cat, "1")?;
+    AreaItem(AreaKind::Creatures, 0, 0, "StackSize").write(&mut save.docs, &cat, "4")?;
+    // Reject invalid values
+    assert!(AreaItem(AreaKind::Placeables, 0, 0, "StackSize")
+        .write(&mut save.docs, &cat, "0")
+        .is_err());
+    assert!(AreaItem(AreaKind::Creatures, 0, 0, "Dropable")
+        .write(&mut save.docs, &cat, "2")
+        .is_err());
+
+    save.commit(&temp.path().join("backups"))?;
+
+    let reopened = Save::open(&slot)?;
+    assert_eq!(AreaItems(AreaKind::Placeables, 0).list(&reopened.docs).len(), 2);
+    assert_eq!(
+        AreaItem(AreaKind::Placeables, 0, 0, "StackSize")
+            .read(&reopened.docs)
+            .as_deref(),
+        Some("7")
+    );
+    assert_eq!(AreaItems(AreaKind::Stores, 0).list(&reopened.docs).len(), 0);
+    assert_eq!(
+        AreaItem(AreaKind::Creatures, 0, 0, "Dropable")
+            .read(&reopened.docs)
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        AreaItem(AreaKind::Creatures, 0, 0, "StackSize")
+            .read(&reopened.docs)
+            .as_deref(),
+        Some("4")
     );
     Ok(())
 }
