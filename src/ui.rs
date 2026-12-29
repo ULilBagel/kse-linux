@@ -191,17 +191,22 @@ impl Ui {
         footer.set_focusable(false);
         if let Some(image) = crate::update::running_image() {
             let button = Button::from_icon_name("software-update-available-symbolic");
-            button.set_tooltip_text(Some("Check for and install updates"));
+            button.set_tooltip_text(Some("Check for updates"));
             head.pack_end(&button);
             let message = label("", "foot");
             message.set_visible(false);
             layout.append(&message);
+            let available = Rc::new(Cell::new(false));
             let note = message.clone();
-            button.connect_clicked(move |b| check_updates(b, &note, true));
+            let avail = available.clone();
+            button.connect_clicked(move |b| {
+                let install = avail.get();
+                run_update(b, &note, &avail, install, true);
+            });
             if std::env::var_os("KSE_NO_UPDATE").is_none()
                 && !image.as_os_str().as_encoded_bytes().ends_with(b".previous")
             {
-                check_updates(&button, &message, false);
+                run_update(&button, &message, &available, false, false);
             }
         }
         layout.append(&footer);
@@ -1191,28 +1196,62 @@ fn credits_dialog(parent: &gtk::ApplicationWindow) -> gtk::Dialog {
     dialog
 }
 
-// Keep update messages separate from the save status and never restart an editing session.
-fn check_updates(button: &Button, message: &Label, manual: bool) {
+// Keep update messages separate from the save status and never install automatically.
+fn run_update(
+    button: &Button,
+    message: &Label,
+    available: &Rc<Cell<bool>>,
+    install: bool,
+    manual: bool,
+) {
+    let busy = if install {
+        "Downloading and installing update…"
+    } else {
+        "Checking GitHub for updates…"
+    };
     button.set_sensitive(false);
-    button.set_tooltip_text(Some("Checking GitHub for updates…"));
+    button.set_tooltip_text(Some(busy));
     if manual {
-        message.set_text("Checking GitHub for updates…");
+        message.set_text(busy);
         message.set_visible(true)
     }
     let button = button.clone();
     let message = message.clone();
+    let available = available.clone();
     glib::spawn_future_local(async move {
-        let result = gtk::gio::spawn_blocking(|| crate::update::run(true))
+        let result = gtk::gio::spawn_blocking(move || crate::update::run(install))
             .await
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Update worker stopped")));
-        let installed = matches!(result, Ok(crate::update::Status::Installed(_)));
+        let mut installed = false;
+        let mut has_update = false;
         let text = match result {
+            Ok(crate::update::Status::Available(version)) => {
+                has_update = true;
+                format!("Update available: v{version} — click the update button to install.")
+            }
+            Ok(crate::update::Status::Installed(version)) => {
+                installed = true;
+                format!("Installed v{version}. Reopen the editor to use it.")
+            }
             Ok(status) => status.to_string(),
-            Err(err) => format!("Update check failed · {err:#}"),
+            Err(err) => format!(
+                "{} · {err:#}",
+                if install {
+                    "Update failed"
+                } else {
+                    "Update check failed"
+                }
+            ),
         };
+        available.set(has_update);
+        if has_update {
+            button.add_css_class("suggested-action");
+        } else {
+            button.remove_css_class("suggested-action");
+        }
         button.set_sensitive(!installed);
         button.set_tooltip_text(Some(&text));
-        if manual || installed {
+        if manual || installed || has_update {
             message.set_text(&text);
             message.set_tooltip_text(Some(&text));
             message.set_visible(true);

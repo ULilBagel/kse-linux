@@ -18,7 +18,7 @@ fn main() {
              Open a KotOR I or II PC save slot, saves directory or game folder.\n\
              --check-update  Check GitHub without downloading.\n\
              --update        Install the latest stable AppImage.\n\
-             Set KSE_NO_UPDATE=1 to skip automatic checks."
+             Set KSE_NO_UPDATE=1 to skip startup update checks."
         ),
         Some("--credits") => print!("{}", include_str!("../CREDITS.md")),
         Some("--version" | "-V") => println!("kse-linux {}", env!("CARGO_PKG_VERSION")),

@@ -30,11 +30,11 @@ An optional directory argument opens a save directly.
 ./KSE-Linux-x86_64.AppImage "/path/to/saves/000001 - My Save"
 ```
 
-## Automatic updates
+## Updates
 
-**Upgrading from v0.1.0 requires one manual download.** Starting with v0.2.0, launch the AppImage from a writable directory you own. The editor checks [the latest stable GitHub release](https://github.com/ULilBagel/kse-linux/releases/latest) in the background each time it opens. It requests release metadata over HTTPS and downloads the full x86-64 image only when its version is newer. Save files and game paths stay on your computer.
+**Upgrading from v0.1.0 requires one manual download.** Starting with v0.4.1, the editor checks [the latest stable GitHub release](https://github.com/ULilBagel/kse-linux/releases/latest) in the background when opened and notifies you if a newer version is available, without downloading or installing anything automatically. Click the update button in the header bar to install an available update (or to check again). Save files and game paths stay on your computer.
 
-The updater checks the asset name, size, AppImage marker and GitHub-reported SHA-256 digest before replacing the executable by rename. It trusts this repository and GitHub’s release metadata. A successful update takes effect the next time you open the editor. Offline or failed checks leave the current version usable. Hover over the update button for the last result or click it to retry. Builds launched directly from Cargo do not update themselves.
+When you choose to update, the editor checks the asset name, size, AppImage marker and GitHub-reported SHA-256 digest before replacing the executable by rename. It trusts this repository and GitHub’s release metadata. A successful update takes effect the next time you open the editor. Offline or failed checks leave the current version usable. Builds launched directly from Cargo do not update themselves.
 
 ```sh
 ./KSE-Linux-x86_64.AppImage --check-update
@@ -42,7 +42,7 @@ The updater checks the asset name, size, AppImage marker and GitHub-reported SHA
 KSE_NO_UPDATE=1 ./KSE-Linux-x86_64.AppImage
 ```
 
-The last command skips the automatic check for that launch. To roll back, close the editor and rename the adjacent `.AppImage.previous` file back to its original name. Start with `KSE_NO_UPDATE=1` to stay on the earlier version. The backup contains the previous executable only. Save backups are separate.
+The last command skips the startup update check for that launch. To roll back, close the editor and rename the adjacent `.AppImage.previous` file back to its original name. The backup contains the previous executable only. Save backups are separate.
 
 The AppImage also includes [GitHub Releases update metadata](https://github.com/AppImage/AppImageSpec/blob/master/draft.md#github-releases) and a matching `.zsync` release asset for external update tools. If you prefer an external manager, set `KSE_NO_UPDATE=1` in your launcher.
 
