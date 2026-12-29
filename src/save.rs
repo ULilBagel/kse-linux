@@ -1,12 +1,15 @@
 use crate::{
     erf::Archive,
     gff::{Gff, Node},
+    tga,
 };
 use anyhow::{bail, ensure, Context, Result};
+use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use tempfile::{Builder, NamedTempFile};
@@ -15,12 +18,54 @@ pub const INFO: &str = "savenfo.res";
 const PARTY: &str = "partytable.res";
 const GLOBALS: &str = "globalvars.res";
 const SAV: &str = "savegame.sav";
+const SCREEN: &str = "screen.tga";
+pub const ASPYR_MAGIC: &[u8] = b"_ASPRCOMP_";
+const MAX_SIZE: u64 = 512 << 20;
+
+pub fn is_compressed(data: &[u8]) -> bool {
+    data.starts_with(ASPYR_MAGIC)
+}
+
+pub fn decompress(data: &[u8]) -> Result<Cow<'_, [u8]>> {
+    let Some(rest) = data.strip_prefix(ASPYR_MAGIC) else {
+        return Ok(Cow::Borrowed(data));
+    };
+    let mut out = Vec::new();
+    let mut decoder = ZlibDecoder::new(rest).take(MAX_SIZE + 1);
+    decoder
+        .read_to_end(&mut out)
+        .context("Decompressing Aspyr zlib stream")?;
+    ensure!((out.len() as u64) <= MAX_SIZE, "Decompressed save file exceeds limit");
+    Ok(Cow::Owned(out))
+}
+
+pub fn compress(data: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(ASPYR_MAGIC.len() + data.len() / 2);
+    out.extend_from_slice(ASPYR_MAGIC);
+    let mut encoder = ZlibEncoder::new(out, Compression::default());
+    encoder
+        .write_all(data)
+        .context("Compressing Aspyr zlib stream")?;
+    encoder.finish().context("Finalizing Aspyr zlib stream")
+}
+
+pub fn screenshot(slot: &Path) -> Option<tga::Image> {
+    let file = child(slot, SCREEN)?;
+    let meta = file.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > (32 << 20) {
+        return None;
+    }
+    let bytes = fs::read(file).ok()?;
+    tga::decode(&bytes).ok()
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Part {
     Info,
     Party,
     Globals,
     Player,
+    Area,
     Inventory,
     Npc(usize),
     Pc,
@@ -32,6 +77,8 @@ pub struct Save {
     files: BTreeMap<&'static str, (PathBuf, Vec<u8>)>,
     original: Docs,
     pub docs: Docs,
+    original_compressed: bool,
+    pub compressed: bool,
     pub warnings: Vec<String>,
 }
 pub fn child(dir: &Path, file: &str) -> Option<PathBuf> {
@@ -61,12 +108,19 @@ pub fn root_mut(docs: &mut Docs, id: Part) -> Result<&mut Node> {
 }
 fn target(archive: &Archive, part: Part, module: &str) -> Result<usize> {
     match part {
-        Player => archive.find(module, 2057),
+        Player | Area => archive.find(module, 2057),
         Inventory => archive.find("inventory", 0),
         Pc => archive.find("pc", 2027),
         Npc(i) => archive.find(&format!("availnpc{i}"), 2027),
         _ => bail!("Not an archive resource"),
     }
+}
+fn find_git(nested: &Archive, module: &str) -> Option<usize> {
+    nested
+        .find(module, 2023)
+        .or_else(|_| nested.find("module", 2023))
+        .ok()
+        .or_else(|| nested.entries.iter().position(|e| e.kind == 2023))
 }
 fn has_signature(path: &Path) -> Result<bool> {
     Ok(fs::read_dir(path)?.flatten().any(|e| {
@@ -85,6 +139,7 @@ impl Save {
         let mut files = BTreeMap::new();
         let mut docs = Docs::new();
         let mut warnings = vec![];
+        let mut compressed = false;
         for (key, id) in [
             (INFO, Some(Info)),
             (PARTY, Some(Party)),
@@ -97,33 +152,52 @@ impl Save {
                 continue;
             };
             ensure!(
-                file.symlink_metadata()?.is_file() && file.metadata()?.len() < 512 << 20,
+                file.symlink_metadata()?.is_file() && file.metadata()?.len() < MAX_SIZE,
                 "Invalid or oversized {key}"
             );
             let bytes = fs::read(&file)?;
+            if is_compressed(&bytes) {
+                compressed = true;
+            }
             if let Some(id) = id {
+                let raw = decompress(&bytes).with_context(|| format!("Decompressing {key}"))?;
                 docs.insert(
                     id,
-                    Gff::read(&bytes).with_context(|| format!("Reading {key}"))?,
+                    Gff::read(&raw).with_context(|| format!("Reading {key}"))?,
                 );
             }
             files.insert(key, (file, bytes));
         }
         if let Some((_, data)) = files.get(SAV) {
-            let archive = Archive::read(data).context("Reading savegame.sav")?;
+            let raw_sav = decompress(data).context("Decompressing savegame.sav")?;
+            let archive = Archive::read(&raw_sav).context("Reading savegame.sav")?;
             let module = docs[&Info].root.text("LASTMODULE");
-            let player = (|| -> Result<Gff> {
-                let nested = Archive::read(archive.get(target(&archive, Player, &module)?))?;
-                let gff = Gff::read(nested.get(nested.find("module", 2014)?))?;
-                ensure!(
-                    !gff.root.list("Mod_PlayerList").is_empty(),
-                    "Empty player list"
-                );
-                Ok(gff)
-            })();
-            match player {
-                Ok(g) => {
-                    docs.insert(Player, g);
+            match target(&archive, Player, &module)
+                .and_then(|idx| Archive::read(archive.get(idx)))
+            {
+                Ok(nested) => {
+                    let player = (|| -> Result<Gff> {
+                        let gff = Gff::read(nested.get(nested.find("module", 2014)?))?;
+                        ensure!(
+                            !gff.root.list("Mod_PlayerList").is_empty(),
+                            "Empty player list"
+                        );
+                        Ok(gff)
+                    })();
+                    match player {
+                        Ok(g) => {
+                            docs.insert(Player, g);
+                        }
+                        Err(e) => warnings.push(format!("Player unavailable · {e}")),
+                    }
+                    if let Some(git_idx) = find_git(&nested, &module) {
+                        match Gff::read(nested.get(git_idx)) {
+                            Ok(g) => {
+                                docs.insert(Area, g);
+                            }
+                            Err(e) => warnings.push(format!("Area unavailable · {e}")),
+                        }
+                    }
                 }
                 Err(e) => warnings.push(format!("Player unavailable · {e}")),
             }
@@ -157,54 +231,86 @@ impl Save {
             files,
             original: docs.clone(),
             docs,
+            original_compressed: compressed,
+            compressed,
             warnings,
         })
     }
     pub fn dirty(&self) -> bool {
-        self.docs != self.original
+        self.docs != self.original || self.compressed != self.original_compressed
     }
     pub fn tsl(&self) -> bool {
         root(&self.docs, Party)
             .is_some_and(|p| p.get("PT_INFLUENCE").is_some() || p.get("PT_ITEM_COMPONEN").is_some())
     }
     fn outputs(&self) -> Result<BTreeMap<&'static str, Vec<u8>>> {
-        let mut outputs = BTreeMap::new();
+        let mut raw_outputs = BTreeMap::new();
         let mut updates = BTreeMap::new();
+        let mut nested_updates = BTreeMap::new();
         let module = self.original[&Info].root.text("LASTMODULE");
-        let archive = self
+        let raw_sav = self
             .files
             .get(SAV)
-            .map(|(_, b)| Archive::read(b))
+            .map(|(_, b)| decompress(b).map(Cow::into_owned))
             .transpose()?;
+        let archive = raw_sav.as_deref().map(Archive::read).transpose()?;
         for (&part, g) in &self.docs {
             if self.original.get(&part) == Some(g) {
                 continue;
             }
-            let mut data = g.write()?;
+            let data = g.write()?;
             match part {
                 Info => {
-                    outputs.insert(INFO, data);
+                    raw_outputs.insert(INFO, data);
                 }
                 Party => {
-                    outputs.insert(PARTY, data);
+                    raw_outputs.insert(PARTY, data);
                 }
                 Globals => {
-                    outputs.insert(GLOBALS, data);
+                    raw_outputs.insert(GLOBALS, data);
+                }
+                Player | Area => {
+                    let a = archive.as_ref().context("Missing archive")?;
+                    let mod_idx = target(a, part, &module)?;
+                    let nested = Archive::read(a.get(mod_idx))?;
+                    let sub_idx = if part == Player {
+                        nested.find("module", 2014)?
+                    } else {
+                        find_git(&nested, &module).context("Missing area .git resource")?
+                    };
+                    nested_updates.insert(sub_idx, data);
                 }
                 _ => {
                     let a = archive.as_ref().context("Missing archive")?;
                     let idx = target(a, part, &module)?;
-                    if part == Player {
-                        let nested = Archive::read(a.get(idx))?;
-                        data = nested
-                            .replace(BTreeMap::from([(nested.find("module", 2014)?, data)]))?;
-                    }
                     updates.insert(idx, data);
                 }
             }
         }
+        if !nested_updates.is_empty() {
+            let a = archive.as_ref().context("Missing archive")?;
+            let mod_idx = target(a, Player, &module)?;
+            let nested = Archive::read(a.get(mod_idx))?;
+            updates.insert(mod_idx, nested.replace(nested_updates)?);
+        }
         if !updates.is_empty() {
-            outputs.insert(SAV, archive.context("Missing archive")?.replace(updates)?);
+            raw_outputs.insert(SAV, archive.context("Missing archive")?.replace(updates)?);
+        }
+        if self.compressed != self.original_compressed {
+            for (&key, (_, old_bytes)) in &self.files {
+                if !raw_outputs.contains_key(key) {
+                    raw_outputs.insert(key, decompress(old_bytes)?.into_owned());
+                }
+            }
+        }
+        let mut outputs = BTreeMap::new();
+        for (key, raw) in raw_outputs {
+            let final_bytes = if self.compressed {
+                compress(&raw)?
+            } else {
+                raw
+            };
+            outputs.insert(key, final_bytes);
         }
         Ok(outputs)
     }
@@ -274,6 +380,7 @@ impl Save {
             self.files.get_mut(key).unwrap().1 = data;
         }
         self.original = self.docs.clone();
+        self.original_compressed = self.compressed;
         Ok(backup)
     }
 }

@@ -22,3 +22,4 @@ headerbar {min-height: 48px;}
 .hero .eyebrow {margin-left: 0;}
 .hero .primary {background: #8de1d3; color: #102936; padding: 10px 24px; border: none;}
 .hero .primary:hover {background: #b9f6ed;}
+.thumb {border-radius: 8px; border: 1px solid alpha(currentColor,0.18);}

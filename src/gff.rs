@@ -97,6 +97,10 @@ impl Value {
     pub fn number(kind: u32, n: i32) -> Self {
         Self::Raw(kind, n.to_le_bytes().to_vec())
     }
+    #[cfg(test)]
+    pub fn float(v: f32) -> Self {
+        Self::Raw(8, v.to_le_bytes().to_vec())
+    }
     pub fn string(s: &str) -> Result<Self> {
         let mut v = Self::Raw(10, vec![0; 4]);
         v.edit(s)?;
@@ -112,6 +116,7 @@ impl Value {
             3 => (n as i16).to_string(),
             4 => n.to_string(),
             5 => (n as i32).to_string(),
+            8 => f32::from_le_bytes(b.get(..4)?.try_into().ok()?).to_string(),
             10 => decode(b.get(4..)?),
             11 => decode(b.get(1..)?),
             12 => {
@@ -137,6 +142,11 @@ impl Value {
             3 => s.parse::<i16>()?.to_le_bytes().to_vec(),
             4 => s.parse::<u32>()?.to_le_bytes().to_vec(),
             5 => s.parse::<i32>()?.to_le_bytes().to_vec(),
+            8 => {
+                let v = s.parse::<f32>()?;
+                ensure!(v.is_finite(), "Enter a finite number");
+                v.to_le_bytes().to_vec()
+            }
             10..=12 => {
                 let (data, _, bad) = WINDOWS_1252.encode(s);
                 ensure!(

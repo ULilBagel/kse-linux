@@ -6,6 +6,7 @@ mod pages;
 mod save;
 #[cfg(test)]
 mod tests;
+mod tga;
 mod ui;
 mod update;
 

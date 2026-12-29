@@ -59,6 +59,20 @@ fn gff(header: &[u8; 8], root: Node) -> Vec<u8> {
 fn num(v: i32) -> Value {
     Value::number(5, v)
 }
+fn resref(s: &str) -> Value {
+    let mut v = Raw(11, vec![0]);
+    v.edit(s).unwrap();
+    v
+}
+fn tga_24(w: u16, h: u16, bgr: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 18];
+    out[2] = 2; // uncompressed true-color
+    out[12..14].copy_from_slice(&w.to_le_bytes());
+    out[14..16].copy_from_slice(&h.to_le_bytes());
+    out[16] = 24;
+    out.extend_from_slice(bgr);
+    out
+}
 pub fn fixture(path: &Path, tsl: bool) -> Result<()> {
     fs::create_dir_all(path)?;
     let info = node(
@@ -126,6 +140,9 @@ pub fn fixture(path: &Path, tsl: bool) -> Result<()> {
             ("GoodEvil", num(50)),
             ("Gender", num(1)),
             ("Str", num(15)),
+            ("XPosition", Value::float(12.5)),
+            ("YPosition", Value::float(-4.25)),
+            ("ZPosition", Value::float(1.0)),
             ("SkillList", List(vec![node(0, vec![("Rank", num(5))])])),
             ("FeatList", List(vec![])),
             (
@@ -163,9 +180,27 @@ pub fn fixture(path: &Path, tsl: bool) -> Result<()> {
             )]),
         )],
     );
+    let git = node(
+        u32::MAX,
+        vec![(
+            "Door List",
+            List(vec![node(
+                8,
+                vec![
+                    ("Tag", string("dan_enclave_door")),
+                    ("TemplateResRef", resref("dan_door01")),
+                    ("Locked", Value::number(0, 1)),
+                    ("KeyRequired", Value::number(0, 1)),
+                    ("OpenLockDC", Value::number(0, 25)),
+                    ("Conversation", resref("door_dlg")),
+                ],
+            )]),
+        )],
+    );
     let nested = erf(vec![
         ("module", 2014, gff(b"IFO V3.2", ifo)),
-        ("module", 2023, vec![3; 34]),
+        ("opaque_mod", 2012, vec![3; 34]),
+        ("dan_01", 2023, gff(b"GIT V3.2", git)),
     ]);
     let outer = erf(vec![
         ("dan_01", 2057, nested),
@@ -177,6 +212,10 @@ pub fn fixture(path: &Path, tsl: bool) -> Result<()> {
     fs::write(path.join("PARTYTABLE.RES"), gff(b"PT  V3.2", party))?;
     fs::write(path.join("globalvars.res"), gff(b"GVT V3.2", globals))?;
     fs::write(path.join("savegame.sav"), outer)?;
+    fs::write(
+        path.join("Screen.tga"),
+        tga_24(2, 2, &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]),
+    )?;
     Ok(())
 }
 #[test]
@@ -412,5 +451,157 @@ fn archive_order_and_size_changes() -> Result<()> {
     assert_eq!(b.get(0), &[55; 32]);
     assert_eq!(b.get(1), &[2; 10]);
     assert_eq!(b.get(2), &[12; 3]);
+    Ok(())
+}
+
+#[test]
+fn tga_decode_uncompressed_and_rle_and_rejects_invalid() -> Result<()> {
+    // 2x2 24-bit bottom-up uncompressed: bottom row = (R=30,G=20,B=10), (R=60,G=50,B=40);
+    // top row = (R=90,G=80,B=70), (R=120,G=110,B=100).
+    let raw = tga_24(2, 2, &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]);
+    let img = crate::tga::decode(&raw)?;
+    assert_eq!((img.width, img.height), (2, 2));
+    assert_eq!(
+        img.rgba,
+        vec![
+            90, 80, 70, 255, 120, 110, 100, 255, // top row after vertical flip
+            30, 20, 10, 255, 60, 50, 40, 255, // bottom row
+        ]
+    );
+
+    // 2x1 32-bit top-down RLE (1 run packet of 2 pixels: BGRA = 1,2,3,4)
+    let mut rle = vec![0u8; 18];
+    rle[2] = 10;
+    rle[12..14].copy_from_slice(&2u16.to_le_bytes());
+    rle[14..16].copy_from_slice(&1u16.to_le_bytes());
+    rle[16] = 32;
+    rle[17] = 0x20; // top-down
+    rle.extend_from_slice(&[0x81, 1, 2, 3, 4]);
+    let img2 = crate::tga::decode(&rle)?;
+    assert_eq!(img2.rgba, vec![3, 2, 1, 4, 3, 2, 1, 4]);
+
+    assert!(crate::tga::decode(&[0; 10]).is_err());
+    assert!(crate::tga::decode(&raw[..raw.len() - 1]).is_err());
+    Ok(())
+}
+
+#[test]
+fn area_coordinates_and_doors_round_trip() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let slot = temp.path().join("0002");
+    fixture(&slot, false)?;
+    assert!(crate::save::screenshot(&slot).is_some());
+
+    let mut save = Save::open(&slot)?;
+    assert!(save.warnings.is_empty());
+    let cat = Catalog::default();
+
+    // Non-finite floats must be rejected.
+    assert!(Direct(Player, "XPosition")
+        .write(&mut save.docs, &cat, "NaN")
+        .is_err());
+    assert!(Direct(Player, "YPosition")
+        .write(&mut save.docs, &cat, "inf")
+        .is_err());
+
+    // Edit both Player (module.ifo) and Area (.git) in the same commit.
+    Direct(Player, "XPosition").write(&mut save.docs, &cat, "42.75")?;
+    Direct(Player, "YPosition").write(&mut save.docs, &cat, "-18.5")?;
+    Direct(Player, "ZPosition").write(&mut save.docs, &cat, "3.25")?;
+    Nested(Area, "Door List", 0, "Locked".into()).write(&mut save.docs, &cat, "0")?;
+    Nested(Area, "Door List", 0, "KeyRequired".into()).write(&mut save.docs, &cat, "0")?;
+    Nested(Area, "Door List", 0, "OpenLockDC".into()).write(&mut save.docs, &cat, "10")?;
+    Nested(Area, "Door List", 0, "Conversation".into()).write(&mut save.docs, &cat, "new_dlg")?;
+
+    save.commit(&temp.path().join("backups"))?;
+
+    let reopened = Save::open(&slot)?;
+    assert_eq!(
+        Direct(Player, "XPosition").read(&reopened.docs).as_deref(),
+        Some("42.75")
+    );
+    assert_eq!(
+        Direct(Player, "YPosition").read(&reopened.docs).as_deref(),
+        Some("-18.5")
+    );
+    assert_eq!(
+        Direct(Player, "ZPosition").read(&reopened.docs).as_deref(),
+        Some("3.25")
+    );
+    assert_eq!(
+        Nested(Area, "Door List", 0, "Locked".into())
+            .read(&reopened.docs)
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        Nested(Area, "Door List", 0, "KeyRequired".into())
+            .read(&reopened.docs)
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        Nested(Area, "Door List", 0, "OpenLockDC".into())
+            .read(&reopened.docs)
+            .as_deref(),
+        Some("10")
+    );
+    assert_eq!(
+        Nested(Area, "Door List", 0, "Conversation".into())
+            .read(&reopened.docs)
+            .as_deref(),
+        Some("new_dlg")
+    );
+    Ok(())
+}
+
+#[test]
+fn switch_aspyr_compression_round_trip_and_conversion() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let slot = temp.path().join("0003");
+    fixture(&slot, true)?;
+
+    // Convert PC -> Switch (Aspyr zlib)
+    let mut save = Save::open(&slot)?;
+    assert!(!save.compressed);
+    save.compressed = true;
+    assert!(save.dirty());
+    let backup1 = save.commit(&temp.path().join("backups"))?;
+    assert!(!save.dirty());
+    for file in ["SAVENFO.res", "PARTYTABLE.RES", "globalvars.res", "savegame.sav"] {
+        assert!(crate::save::is_compressed(&fs::read(slot.join(file))?));
+        assert!(!crate::save::is_compressed(&fs::read(backup1.join(file))?));
+    }
+
+    // Reopen Switch save, edit only credits, verify other files stay byte-identical and compressed
+    let mut sw = Save::open(&slot)?;
+    assert!(sw.compressed);
+    assert!(sw.warnings.is_empty());
+    let before_sav = fs::read(slot.join("savegame.sav"))?;
+    let before_nfo = fs::read(slot.join("SAVENFO.res"))?;
+    Direct(Party, "PT_GOLD").write(&mut sw.docs, &Catalog::default(), "9999")?;
+    sw.commit(&temp.path().join("backups"))?;
+    assert_eq!(fs::read(slot.join("savegame.sav"))?, before_sav);
+    assert_eq!(fs::read(slot.join("SAVENFO.res"))?, before_nfo);
+    assert!(crate::save::is_compressed(&fs::read(slot.join("PARTYTABLE.RES"))?));
+
+    // Convert Switch -> PC (uncompressed)
+    let mut back = Save::open(&slot)?;
+    assert!(back.compressed);
+    assert_eq!(
+        Direct(Party, "PT_GOLD").read(&back.docs).as_deref(),
+        Some("9999")
+    );
+    back.compressed = false;
+    back.commit(&temp.path().join("backups"))?;
+    for file in ["SAVENFO.res", "PARTYTABLE.RES", "globalvars.res", "savegame.sav"] {
+        assert!(!crate::save::is_compressed(&fs::read(slot.join(file))?));
+    }
+    let final_save = Save::open(&slot)?;
+    assert!(!final_save.compressed);
+    assert_eq!(
+        Direct(Party, "PT_GOLD").read(&final_save.docs).as_deref(),
+        Some("9999")
+    );
     Ok(())
 }

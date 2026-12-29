@@ -74,10 +74,29 @@ fn slot_name(p: &Path) -> String {
     child(p, INFO)
         .filter(|f| f.metadata().is_ok_and(|m| m.len() < 4 << 20))
         .and_then(|f| fs::read(f).ok())
+        .and_then(|b| crate::save::decompress(&b).ok().map(|d| d.into_owned()))
         .and_then(|b| Gff::read(&b).ok())
         .map(|g| g.root.text("SAVEGAMENAME"))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| title(p))
+}
+fn screenshot_picture(slot: &Path, width: i32, height: i32) -> Option<gtk::Picture> {
+    let img = crate::save::screenshot(slot)?;
+    let tex = gtk::gdk::MemoryTexture::new(
+        img.width as i32,
+        img.height as i32,
+        gtk::gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(img.rgba),
+        (img.width as usize) * 4,
+    );
+    let pic = gtk::Picture::for_paintable(&tex);
+    pic.set_content_fit(gtk::ContentFit::Cover);
+    pic.set_can_shrink(true);
+    pic.set_size_request(width, height);
+    pic.set_halign(Align::Start);
+    pic.set_valign(Align::Center);
+    pic.add_css_class("thumb");
+    Some(pic)
 }
 fn recent() -> Vec<PathBuf> {
     let mut slots: Vec<_> = fs::read_to_string(data_dir().join("recent"))
@@ -480,12 +499,20 @@ impl Ui {
             for p in slots {
                 let text = slot_name(&p);
                 let path = p.display().to_string();
+                let pic = screenshot_picture(&p, 84, 60);
                 let b = button("", act!(ui, ui.open(&p)));
+                let row = Panel::new(Horizontal, 12);
+                if let Some(pic) = pic {
+                    row.append(&pic);
+                }
                 let info = Panel::new(Vertical, 4);
+                info.set_valign(Align::Center);
+                info.set_hexpand(true);
                 info.append(&label(&text, "heading"));
                 info.append(&label(&path, "subtitle"));
+                row.append(&info);
                 b.set_tooltip_text(Some(&path));
-                b.set_child(Some(&info));
+                b.set_child(Some(&row));
                 outer.append(&b)
             }
         }
@@ -658,6 +685,11 @@ impl Ui {
             self.rail.append(&b)
         };
         nav(Page::Overview, "view-grid-symbolic");
+        if d.contains_key(&Area)
+            || root(d, Player).is_some_and(|p| p.get("XPosition").is_some())
+        {
+            nav(Page::Area, "mark-location-symbolic")
+        }
         if d.contains_key(&Party) {
             nav(Page::PartyList, "system-users-symbolic");
             nav(Page::Journal, "view-list-symbolic")
@@ -707,6 +739,11 @@ impl Ui {
             .collect::<Vec<_>>()
             .join("   ·   ");
             self.main.append(&label(&area, "subtitle"));
+            if let Some(pic) = screenshot_picture(&save.path, 224, 160) {
+                pic.set_margin_top(4);
+                pic.set_margin_bottom(4);
+                self.main.append(&pic);
+            }
             if !save.warnings.is_empty() {
                 let l = label(&save.warnings.join(" · "), "warning");
                 l.set_wrap(true);
@@ -734,7 +771,11 @@ impl Ui {
         }
         if matches!(
             page,
-            Page::Variables | Page::Bag | Page::Journal | Page::Character(_, Tab::Training)
+            Page::Area
+                | Page::Variables
+                | Page::Bag
+                | Page::Journal
+                | Page::Character(_, Tab::Training)
         ) {
             let search = gtk::SearchEntry::new();
             search.set_placeholder_text(Some("Filter by name or ID"));
@@ -845,7 +886,8 @@ impl Ui {
                 let Some(v) = f.read(&save.docs) else {
                     continue;
                 };
-                let wide = matches!(f, Field::Direct(_, "SAVEGAMENAME" | "FirstName"));
+                let wide = matches!(f, Field::Direct(_, "SAVEGAMENAME" | "FirstName"))
+                    || matches!(&f, Field::Nested(_, "Door List", _, k) if k == "Conversation");
                 let i = self.drafts.borrow().len();
                 self.drafts.borrow_mut().push(Draft {
                     title: row.title,
@@ -909,6 +951,33 @@ impl Ui {
                 line.append(&b)
             }
             group.append(&line)
+        }
+        if self.page.get() == Page::Overview {
+            let line = Panel::new(Horizontal, 10);
+            line.add_css_class("record");
+            let desc = Panel::new(Vertical, 3);
+            desc.set_hexpand(true);
+            desc.set_valign(Align::Center);
+            desc.append(&label("Nintendo Switch format (Aspyr zlib)", ""));
+            desc.append(&label(
+                "Compress save files for Switch · turn off for PC/Mac/Xbox",
+                "subtitle",
+            ));
+            line.append(&desc);
+            let switch = gtk::Switch::new();
+            switch.set_active(save.compressed);
+            switch.set_valign(Align::Center);
+            let weak = Rc::downgrade(self);
+            switch.connect_active_notify(move |sw| {
+                if let Some(ui) = weak.upgrade() {
+                    if let Some(s) = ui.save.borrow_mut().as_mut() {
+                        s.compressed = sw.is_active();
+                    }
+                    ui.dirty();
+                }
+            });
+            line.append(&switch);
+            group.append(&line);
         }
     }
     fn pick(self: &Rc<Self>, action: Action) {
@@ -1200,6 +1269,7 @@ fn gtk_edit_and_save() {
     assert!(ui.pending());
     assert!(ui.save_btn.is_sensitive());
     for p in [
+        Page::Area,
         Page::Journal,
         Page::Bag,
         Page::Variables,

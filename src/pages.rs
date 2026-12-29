@@ -14,6 +14,7 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Overview,
+    Area,
     PartyList,
     Journal,
     Bag,
@@ -109,6 +110,7 @@ impl Page {
     pub fn title(self, d: &Docs, cat: &Catalog) -> String {
         match self {
             Self::Overview => "Overview",
+            Self::Area => "Current area",
             Self::PartyList => "Party",
             Self::Journal => "Quests",
             Self::Bag => "Inventory",
@@ -156,6 +158,36 @@ impl Page {
                     (Party, "PT_ITEM_CHEMICAL", "Chemicals"),
                 ] {
                     direct(p, k, t)
+                }
+            }
+            Self::Area => {
+                for (k, t) in [
+                    ("XPosition", "Player X position"),
+                    ("YPosition", "Player Y position"),
+                    ("ZPosition", "Player Z position"),
+                ] {
+                    direct(Player, k, t)
+                }
+                if let Some(area) = root(d, Area) {
+                    for (i, door) in area.list("Door List").iter().enumerate() {
+                        let name = [door.text("Tag"), door.text("TemplateResRef")]
+                            .into_iter()
+                            .find(|s| !s.is_empty())
+                            .unwrap_or_else(|| format!("Door #{i}"));
+                        for (key, label, detail, toggle) in [
+                            ("Locked", "Locked", "Door", true),
+                            ("KeyRequired", "Key required", "Door", true),
+                            ("OpenLockDC", "Open lock DC", "Door · 0–255", false),
+                            ("Conversation", "Conversation", "Door dialog resource", false),
+                        ] {
+                            if door.get(key).is_some() {
+                                let mut row = Row::new(format!("{name} · {label}"), detail)
+                                    .edit(Nested(Area, "Door List", i, key.into()));
+                                row.toggle = toggle;
+                                rows.push(row);
+                            }
+                        }
+                    }
                 }
             }
             Self::PartyList => {
