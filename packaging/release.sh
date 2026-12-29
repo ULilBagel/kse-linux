@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Publish a committed AppImage only after all three uploaded assets match.
+# Publish the AppImage built for a pushed tag only after all three uploaded assets match.
+# The release workflow runs this after packaging/ci.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=ULilBagel/kse-linux
@@ -10,7 +11,9 @@ tag="v$version"
 [[ ${1:-} == "$tag" && -f ${2:-} ]] || { echo "Usage: $0 $tag NOTES_FILE" >&2; exit 1; }
 [[ -z $(git status --porcelain) ]] || { echo "Commit all changes before release" >&2; exit 1; }
 head=$(git rev-parse HEAD)
-[[ $(gh api "repos/$repo/commits/main" --jq .sha) == "$head" ]] || { echo "Push main first" >&2; exit 1; }
+[[ $(gh api "repos/$repo/commits/$tag" --jq .sha) == "$head" ]] || { echo "Push tag $tag for this commit first" >&2; exit 1; }
+[[ $(gh api "repos/$repo/compare/$head...main" --jq .status) =~ ^(identical|ahead)$ ]] || { echo "The tagged commit is not on main" >&2; exit 1; }
+if gh api "repos/$repo/releases/tags/$tag" --silent 2> /dev/null; then echo "Release $tag already exists" >&2; exit 1; fi
 (cd artifacts && sha256sum -c "$image.sha256")
 [[ $(artifacts/"$image" --appimage-extract-and-run --version) == "kse-linux $version" ]]
 [[ $(artifacts/"$image" --appimage-updateinfo) == "$(cat packaging/update-info)" ]]

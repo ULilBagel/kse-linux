@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -m) == x86_64 ]] || { echo "Requires an x86-64 Linux builder" >&2; exit 1; }
 cargo build --release --locked
+bin=${CARGO_TARGET_DIR:-target}/release/kse-linux
 python3 packaging/fetch.py
 id=io.github.kse_linux.Editor
 work=$(mktemp -d "$PWD/target/appimage/build.XXXXXXXX")
@@ -18,7 +19,7 @@ while read -r checksum path; do
     dpkg-deb -x "$cache/${path##*/}" "$sys"
 done < packaging/debian.lock
 
-install -Dm755 target/release/kse-linux "$app/usr/bin/kse-linux"
+install -Dm755 "$bin" "$app/usr/bin/kse-linux"
 install -m755 packaging/AppRun "$app/"
 install -m644 "packaging/$id.desktop" "$app/"
 install -m644 "packaging/$id.svg" "$app/"
@@ -68,7 +69,7 @@ cat "$work/runtime" "$work/data.squashfs" > "$work/$output"
 chmod +x "$work/$output"
 "$work/$output" --appimage-extract-and-run --version
 [[ $("$work/$output" --appimage-updateinfo) == "$(cat packaging/update-info)" ]]
-version=$(target/release/kse-linux --version | cut -d " " -f2)
+version=$("$bin" --version | cut -d " " -f2)
 dpkg-deb -x "$cache/zsync.deb" "$work/tools"
 (
     cd "$work"

@@ -10,7 +10,7 @@ The Linux build includes no Windows executables, game data, or save files.
 
 ## Run the AppImage
 
-Download [KSE-Linux-x86_64.AppImage](https://github.com/ULilBagel/kse-linux/releases/latest/download/KSE-Linux-x86_64.AppImage) and its [SHA-256 checksum](https://github.com/ULilBagel/kse-linux/releases/latest/download/KSE-Linux-x86_64.AppImage.sha256) into the same directory. From a checkout, these are in `artifacts/`. In that directory, run the following commands.
+Download [KSE-Linux-x86_64.AppImage](https://github.com/ULilBagel/kse-linux/releases/latest/download/KSE-Linux-x86_64.AppImage) and its [SHA-256 checksum](https://github.com/ULilBagel/kse-linux/releases/latest/download/KSE-Linux-x86_64.AppImage.sha256) into the same directory. In that directory, run the following commands.
 
 ```sh
 sha256sum -c KSE-Linux-x86_64.AppImage.sha256
@@ -18,7 +18,7 @@ chmod +x KSE-Linux-x86_64.AppImage
 ./KSE-Linux-x86_64.AppImage
 ```
 
-The image bundles GTK 4.8, icons, and supporting libraries. It targets x86-64 Linux with glibc 2.35 or newer, a system C++ runtime, fonts, and a graphical session. The tested host was Ubuntu 26.04. On systems without FUSE, use the built-in extraction mode.
+The image bundles GTK 4.8, icons, and supporting libraries. It targets x86-64 Linux with glibc 2.36 or newer, a system C++ runtime, fonts, and a graphical session. Debian 12 and Ubuntu 24.04 and later meet this. Ubuntu 22.04 is too old. The tested host was Ubuntu 26.04. On systems without FUSE, use the built-in extraction mode.
 
 ```sh
 ./KSE-Linux-x86_64.AppImage --appimage-extract-and-run
@@ -86,24 +86,38 @@ GSETTINGS_BACKEND=memory GTK_A11Y=none GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-r
 
 The main tests cover binary formats, game data and overrides, nested archives, linked fields, mixed filename case, packed global bits, unchanged files, repeated writes, conflict detection and backups. The separate GTK test opens a temporary slot using the folder dialog, traverses the interface, edits a name and a Boolean, saves, reopens and verifies the result.
 
-## Rebuild the AppImage
+## Consistent build environment
 
-From the project root on an x86-64 Linux system with the Rust build dependencies above, install Bash, Python 3, curl, dpkg, binutils, glib-compile-schemas and squashfs-tools with Zstandard support. Run the packaging script.
+`packaging/box.sh` runs a command in a [Distrobox](https://distrobox.it) container so that builds use the same compiler and libraries on every machine. It needs Distrobox with Podman or Docker. The first run creates a Debian 12 container pinned by image digest, installs the build packages and installs rustup in a separate home under `~/.local/share/kse-linux/`. The Rust version comes from `rust-toolchain.toml`. Container builds are written to `target/distrobox`.
 
 ```sh
-./packaging/build.sh
+./packaging/box.sh cargo build --locked --release
+./packaging/box.sh cargo test --locked --release
+./packaging/box.sh ./packaging/build.sh
+./packaging/box.sh
+```
+
+The last command opens a shell in the container. Use this environment for release builds. An AppImage built there needs glibc 2.36 or newer, because Debian 12 provides both the compiler's C library and the bundled libraries. Debian packages inside the container follow Debian 12 updates. The image and package list are in `packaging/container.env`. After changing the image digest there, a new container is created under a new name. Remove an old one with `distrobox rm`.
+
+## Rebuild the AppImage
+
+From the project root on an x86-64 Linux system, run the packaging script in the build container. Outside the container it needs the Rust build dependencies above, Bash, Python 3, curl, dpkg, binutils, glib-compile-schemas and squashfs-tools with Zstandard support, and the result depends on the host's C library.
+
+```sh
+./packaging/box.sh ./packaging/build.sh
 (cd artifacts && sha256sum -c KSE-Linux-x86_64.AppImage.sha256)
 ./artifacts/KSE-Linux-x86_64.AppImage --appimage-extract-and-run --version
 ```
 
-The script verifies downloads by SHA-256 and caches them in `target/appimage/cache`. The build uses [AppImage's type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad5) and Debian 12 packages listed in [packaging/debian.lock](packaging/debian.lock). The lock was generated from the signed Debian Bookworm amd64 package index. The image includes the package manifest and Debian copyright files under `usr/share/doc`. Rebuilding replaces the tracked AppImage, checksum and zsync manifest. Review all three before committing.
+The script verifies downloads by SHA-256 and caches them in `target/appimage/cache`. The build uses [AppImage's type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad5) and Debian 12 packages listed in [packaging/debian.lock](packaging/debian.lock). The lock was generated from the signed Debian Bookworm amd64 package index. The image includes the package manifest and Debian copyright files under `usr/share/doc`. The AppImage, checksum and zsync manifest are written to the ignored `artifacts/` directory.
 
 ## Publish an update
 
-Bump the package version in Cargo.toml, refresh Cargo.lock with `cargo build`, run the tests and rebuild the AppImage. Commit the source and generated artifacts together and push to main. With the GitHub CLI authenticated as a maintainer, run the following from a clean checkout, substituting the new version and a notes file outside the working tree.
+Releases are built and published by the [release workflow](.github/workflows/release.yml) on GitHub Actions. Bump the package version in Cargo.toml, refresh Cargo.lock with `./packaging/box.sh cargo build --release` and add the notes as `release-notes/vX.Y.Z.md`. Commit, push to main, then push a matching tag.
 
 ```sh
-./packaging/release.sh v0.2.1 /path/to/release-notes.md
+git tag v0.2.2
+git push origin v0.2.2
 ```
 
-The script checks the pushed commit, embedded version and metadata, creates a draft, uploads the AppImage, checksum and zsync manifest, then verifies the uploaded digests before publishing. Only published stable releases marked latest are delivered. Ordinary commits and prereleases do not trigger updates.
+The workflow runs `packaging/ci.sh`, which tests and packages in a fresh copy of the pinned container. It then runs `packaging/release.sh`, which checks the tag, embedded version and metadata, creates a draft, uploads the AppImage, checksum and zsync manifest, then verifies the uploaded digests before publishing. A failed run leaves at most an unpublished draft. Starting the workflow by hand from the Actions tab builds and tests without publishing and keeps the AppImage as a workflow artifact. `./packaging/ci.sh` runs the same build locally with Podman or Docker. Only published stable releases marked latest are delivered. Ordinary commits and prereleases do not trigger updates.
