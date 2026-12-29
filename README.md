@@ -122,6 +122,10 @@ git push origin v0.2.2
 
 The workflow runs `packaging/ci.sh`, which tests and packages in a fresh copy of the pinned container. It then runs `packaging/release.sh`, which checks the tag, embedded version and metadata, creates a draft, uploads the AppImage, checksum and zsync manifest, then verifies the uploaded digests before publishing. A failed run leaves at most an unpublished draft. Starting the workflow by hand from the Actions tab builds and tests without publishing and keeps the AppImage as a workflow artifact. `./packaging/ci.sh` runs the same build locally with Podman or Docker. Only published stable releases marked latest are delivered. Ordinary commits and prereleases do not trigger updates.
 
+## Disclaimer
+
+This software is provided "as is", without warranty of any kind, express or implied. Use it at your own risk. The author (ULilBagel) is not responsible or liable for any loss of data (including corrupted or lost save files), damage to hardware, or any other damages resulting from the use or inability to use this software. Always keep your own backups of important save files before editing them.
+
 ## License
 
 Copyright (C) 2026 ULilBagel
