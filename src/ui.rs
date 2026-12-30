@@ -117,6 +117,8 @@ fn recent() -> Vec<PathBuf> {
         push(p);
     }
     let mut roots = vec![
+        glib::user_config_dir().join("Brotor"),
+        home.join(".config/Brotor"),
         home.join(".local/share/Brotor"),
         home.join(".local/share/godot/app_userdata/Brotor"),
         home.join(".local/share/aspyr-media/kotor2"),
