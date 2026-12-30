@@ -2,6 +2,7 @@ mod catalog;
 mod edit;
 mod erf;
 mod gff;
+mod kjk;
 mod pages;
 mod save;
 #[cfg(test)]
