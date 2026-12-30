@@ -2,6 +2,7 @@ use crate::{
     catalog::Catalog,
     edit::{Collection, Field},
     gff::Gff,
+    kjk::{self, KjkAction, KjkField, KjkPage, KjkSave, KjkTab},
     pages::{character, Action, AreaTab, Page, Tab},
     save::{child, discover, root, Part::*, Save, INFO},
 };
@@ -57,12 +58,11 @@ fn clear(panel: &Panel) {
 fn data_dir() -> PathBuf {
     glib::user_data_dir().join("kse-linux")
 }
+fn game_path_file_for(tsl: bool) -> PathBuf {
+    data_dir().join(if tsl { "kotor2.path" } else { "kotor.path" })
+}
 fn game_path_file(save: &Save) -> PathBuf {
-    data_dir().join(if save.tsl() {
-        "kotor2.path"
-    } else {
-        "kotor.path"
-    })
+    game_path_file_for(save.tsl())
 }
 fn title(path: &Path) -> String {
     path.file_name()
@@ -71,6 +71,9 @@ fn title(path: &Path) -> String {
         .into_owned()
 }
 fn slot_name(p: &Path) -> String {
+    if kjk::is_kjk_slot(p) {
+        return kjk::slot_name(p).unwrap_or_else(|| title(p));
+    }
     child(p, INFO)
         .filter(|f| f.metadata().is_ok_and(|m| m.len() < 4 << 20))
         .and_then(|f| fs::read(f).ok())
@@ -81,15 +84,19 @@ fn slot_name(p: &Path) -> String {
         .unwrap_or_else(|| title(p))
 }
 fn screenshot_picture(slot: &Path, width: i32, height: i32) -> Option<gtk::Picture> {
-    let img = crate::save::screenshot(slot)?;
-    let tex = gtk::gdk::MemoryTexture::new(
-        img.width as i32,
-        img.height as i32,
-        gtk::gdk::MemoryFormat::R8g8b8a8,
-        &glib::Bytes::from_owned(img.rgba),
-        (img.width as usize) * 4,
-    );
-    let pic = gtk::Picture::for_paintable(&tex);
+    let pic = if let Some(png) = kjk::screenshot_path(slot) {
+        gtk::Picture::for_filename(png)
+    } else {
+        let img = crate::save::screenshot(slot)?;
+        let tex = gtk::gdk::MemoryTexture::new(
+            img.width as i32,
+            img.height as i32,
+            gtk::gdk::MemoryFormat::R8g8b8a8,
+            &glib::Bytes::from_owned(img.rgba),
+            (img.width as usize) * 4,
+        );
+        gtk::Picture::for_paintable(&tex)
+    };
     pic.set_content_fit(gtk::ContentFit::Cover);
     pic.set_can_shrink(true);
     pic.set_size_request(width, height);
@@ -149,7 +156,7 @@ fn recent() -> Vec<PathBuf> {
         .unwrap_or_default()
         .lines()
         .map(PathBuf::from)
-        .filter(|p| child(p, INFO).is_some())
+        .filter(|p| child(p, INFO).is_some() || kjk::is_kjk_slot(p))
     {
         push(p);
     }
@@ -183,6 +190,25 @@ fn recent() -> Vec<PathBuf> {
             push(p);
         }
     }
+    let mut kjk_roots = vec![
+        glib::user_config_dir().join("kjk/saves"),
+        home.join(".config/kjk/saves"),
+    ];
+    if let Some(dir) = kjk::default_saves_dir() {
+        kjk_roots.insert(0, dir);
+    }
+    for base in kjk_roots {
+        if !base.is_dir() {
+            continue;
+        }
+        let key = base.canonicalize().unwrap_or_else(|_| base.clone());
+        if !seen_roots.insert(key) {
+            continue;
+        }
+        for p in kjk::discover(&base) {
+            push(p);
+        }
+    }
     slots
 }
 #[derive(Clone, Copy)]
@@ -193,6 +219,12 @@ enum Folder {
 }
 struct Draft {
     field: Field,
+    title: String,
+    value: String,
+    original: String,
+}
+struct KjkDraft {
+    field: KjkField,
     title: String,
     value: String,
     original: String,
@@ -209,9 +241,12 @@ struct Ui {
     reload: Button,
     game: Button,
     save: RefCell<Option<Save>>,
+    kjk: RefCell<Option<KjkSave>>,
     cat: RefCell<Catalog>,
     page: Cell<Page>,
+    kjk_page: Cell<KjkPage>,
     drafts: RefCell<Vec<Draft>>,
+    kjk_drafts: RefCell<Vec<KjkDraft>>,
     offset: Cell<usize>,
     filter: RefCell<String>,
     allow_close: Cell<bool>,
@@ -315,9 +350,12 @@ impl Ui {
             reload,
             game,
             save: Default::default(),
+            kjk: Default::default(),
             cat: Default::default(),
             page: Cell::new(Page::Overview),
+            kjk_page: Cell::new(KjkPage::Overview),
             drafts: Default::default(),
+            kjk_drafts: Default::default(),
             offset: Cell::new(0),
             filter: Default::default(),
             allow_close: Cell::new(false),
@@ -334,7 +372,12 @@ impl Ui {
         let cb = act!(
             ui,
             ui.discard(|ui| {
-                let path = ui.save.borrow().as_ref().map(|s| s.path.clone());
+                let path = ui
+                    .save
+                    .borrow()
+                    .as_ref()
+                    .map(|s| s.path.clone())
+                    .or_else(|| ui.kjk.borrow().as_ref().map(|k| k.path.clone()));
                 if let Some(p) = path {
                     ui.open(&p)
                 }
@@ -378,7 +421,9 @@ impl Ui {
     }
     fn pending(&self) -> bool {
         self.drafts.borrow().iter().any(|v| v.original != v.value)
+            || self.kjk_drafts.borrow().iter().any(|v| v.original != v.value)
             || self.save.borrow().as_ref().is_some_and(Save::dirty)
+            || self.kjk.borrow().as_ref().is_some_and(KjkSave::dirty)
     }
     fn dirty(&self) {
         self.save_btn.set_sensitive(true);
@@ -442,6 +487,11 @@ impl Ui {
                                             game_path_file(save),
                                             p.to_string_lossy().as_bytes(),
                                         );
+                                    } else if let Some(kjk) = ui.kjk.borrow().as_ref() {
+                                        let _ = fs::write(
+                                            game_path_file_for(kjk.tsl()),
+                                            p.to_string_lossy().as_bytes(),
+                                        );
                                     }
                                     ui.cat.replace(c);
                                     ui.refresh();
@@ -471,10 +521,15 @@ impl Ui {
         dialog.present();
     }
     fn browse(self: &Rc<Self>, p: &Path) {
-        let slots = discover(p);
+        let mut slots = discover(p);
+        for k in kjk::discover(p) {
+            if !slots.contains(&k) {
+                slots.push(k);
+            }
+        }
         match slots.len() {
             0 => self.error(anyhow::anyhow!(
-                "No save slot containing SAVENFO.res in {}",
+                "No KotOR (SAVENFO.res) or kjk (save.kjkv) save slot in {}",
                 p.display()
             )),
             1 => self.open(&slots[0]),
@@ -484,7 +539,9 @@ impl Ui {
     fn home(self: &Rc<Self>, slots: Vec<PathBuf>, selected: bool) {
         clear(&self.body);
         self.save.take();
+        self.kjk.take();
         self.drafts.borrow_mut().clear();
+        self.kjk_drafts.borrow_mut().clear();
         self.back.set_visible(false);
         self.reload.set_visible(false);
         self.save_btn.set_visible(false);
@@ -601,6 +658,10 @@ impl Ui {
         self.status("PC saves   ·   Close the game before writing changes.");
     }
     fn open(self: &Rc<Self>, path: &Path) {
+        if kjk::is_kjk_slot(path) {
+            self.open_kjk(path);
+            return;
+        }
         let save = match Save::open(path) {
             Ok(s) => s,
             Err(e) => {
@@ -640,6 +701,8 @@ impl Ui {
         } else {
             save.warnings.join("  ·  ")
         });
+        self.kjk.take();
+        self.kjk_drafts.borrow_mut().clear();
         self.save.replace(Some(save));
         self.drafts.borrow_mut().clear();
         self.page.set(Page::Overview);
@@ -657,7 +720,56 @@ impl Ui {
         self.save_btn.set_sensitive(false);
         self.refresh()
     }
+    fn open_kjk(self: &Rc<Self>, path: &Path) {
+        let kjk = match KjkSave::open(path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.error(e);
+                return;
+            }
+        };
+        let mut paths = vec![kjk.path.clone()];
+        paths.extend(recent().into_iter().filter(|p| p != &kjk.path).take(7));
+        let _ = fs::create_dir_all(data_dir());
+        let _ = fs::write(
+            data_dir().join("recent"),
+            paths
+                .iter()
+                .map(|p| p.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let cat = fs::read_to_string(game_path_file_for(kjk.tsl()))
+            .ok()
+            .map(PathBuf::from)
+            .or_else(|| find_game_data(kjk.tsl()))
+            .and_then(|dir| Catalog::load(&dir).ok())
+            .unwrap_or_default();
+        self.cat.replace(cat);
+        self.status(&format!("kjk (experimental)   ·   {}", kjk.path.display()));
+        self.save.take();
+        self.drafts.borrow_mut().clear();
+        self.kjk.replace(Some(kjk));
+        self.kjk_drafts.borrow_mut().clear();
+        self.kjk_page.set(KjkPage::Overview);
+        self.filter.take();
+        self.offset.set(0);
+        clear(&self.body);
+        let side = scroll(&self.rail);
+        side.set_width_request(230);
+        self.body.append(&side);
+        self.body.append(&self.main);
+        self.back.set_visible(true);
+        self.save_btn.set_visible(true);
+        self.game.set_visible(true);
+        self.reload.set_visible(true);
+        self.save_btn.set_sensitive(false);
+        self.refresh()
+    }
     fn apply(&self) -> bool {
+        if self.kjk.borrow().is_some() {
+            return self.apply_kjk();
+        }
         let drafts = self.drafts.borrow();
         if !drafts.iter().any(|v| v.original != v.value) {
             return true;
@@ -685,6 +797,48 @@ impl Ui {
             .for_each(|d| d.original = d.value.clone());
         true
     }
+    fn apply_kjk(&self) -> bool {
+        let drafts = self.kjk_drafts.borrow();
+        if !drafts.iter().any(|v| v.original != v.value) {
+            return true;
+        }
+        let mut guard = self.kjk.borrow_mut();
+        let Some(kjk) = guard.as_mut() else {
+            return false;
+        };
+        for v in drafts.iter().filter(|v| v.original != v.value) {
+            if let Err(e) = kjk
+                .write_field(&v.field, &v.value)
+                .with_context(|| v.title.clone())
+            {
+                self.error(e);
+                return false;
+            }
+        }
+        drop(drafts);
+        self.kjk_drafts
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|d| d.original = d.value.clone());
+        true
+    }
+    fn change_kjk(self: &Rc<Self>, op: impl FnOnce(&mut KjkSave) -> Result<()>) {
+        if !self.apply_kjk() {
+            return;
+        }
+        let result = {
+            let mut guard = self.kjk.borrow_mut();
+            let Some(kjk) = guard.as_mut() else { return };
+            op(kjk)
+        };
+        match result {
+            Ok(()) => {
+                self.dirty();
+                self.refresh()
+            }
+            Err(e) => self.error(e),
+        }
+    }
     fn change(self: &Rc<Self>, op: impl FnOnce(&mut Save, &Catalog) -> Result<()>) {
         if !self.apply() {
             return;
@@ -706,7 +860,16 @@ impl Ui {
         if !self.apply() {
             return;
         }
-        let result = {
+        let result = if self.kjk.borrow().is_some() {
+            let mut guard = self.kjk.borrow_mut();
+            let Some(kjk) = guard.as_mut() else { return };
+            if !kjk.dirty() {
+                self.save_btn.set_sensitive(false);
+                self.status("No changes to save");
+                return;
+            }
+            kjk.commit_copy()
+        } else {
             let mut s = self.save.borrow_mut();
             let Some(save) = s.as_mut() else { return };
             if !save.dirty() {
@@ -744,7 +907,19 @@ impl Ui {
             self.refresh()
         }
     }
+    fn navigate_kjk(self: &Rc<Self>, p: KjkPage) {
+        if self.apply_kjk() {
+            self.offset.set(0);
+            self.filter.take();
+            self.kjk_page.set(p);
+            self.refresh()
+        }
+    }
     fn refresh(self: &Rc<Self>) {
+        if self.kjk.borrow().is_some() {
+            self.refresh_kjk();
+            return;
+        }
         let guard = self.save.borrow();
         let Some(save) = guard.as_ref() else { return };
         let d = &save.docs;
@@ -915,6 +1090,10 @@ impl Ui {
         self.render()
     }
     fn render(self: &Rc<Self>) {
+        if self.kjk.borrow().is_some() {
+            self.render_kjk();
+            return;
+        }
         clear(&self.fields);
         self.drafts.borrow_mut().clear();
         let s = self.save.borrow();
@@ -1096,6 +1275,311 @@ impl Ui {
             line.append(&switch);
             group.append(&line);
         }
+    }
+    fn refresh_kjk(self: &Rc<Self>) {
+        let guard = self.kjk.borrow();
+        let Some(kjk) = guard.as_ref() else { return };
+        let page = self.kjk_page.get();
+        let ui = self;
+        clear(&self.rail);
+        clear(&self.main);
+        self.rail.append(&label(
+            &format!(
+                "{} [kjk]  ·  v{}",
+                if kjk.tsl() { "KOTOR II" } else { "KOTOR" },
+                env!("CARGO_PKG_VERSION")
+            ),
+            "eyebrow",
+        ));
+        let name = if kjk.meta.name.is_empty() {
+            "Saved game"
+        } else {
+            &kjk.meta.name
+        };
+        self.rail.append(&label(name, "slot"));
+        let nav = |p: KjkPage, icon_name: &str| {
+            let b = button("", act!(ui, ui.navigate_kjk(p)));
+            let line = Panel::new(Horizontal, 12);
+            line.append(&gtk::Image::from_icon_name(icon_name));
+            let l = label(&kjk.page_title(p), "");
+            l.set_max_width_chars(18);
+            line.append(&l);
+            b.set_child(Some(&line));
+            if page == p
+                || matches!((page, p), (KjkPage::Character(a, _), KjkPage::Character(b, _)) if a == b)
+            {
+                b.add_css_class("current")
+            }
+            self.rail.append(&b)
+        };
+        nav(KjkPage::Overview, "view-grid-symbolic");
+        nav(KjkPage::Journal, "view-list-symbolic");
+        nav(KjkPage::Bag, "folder-symbolic");
+        nav(KjkPage::Variables, "preferences-system-symbolic");
+        let chars = kjk.characters();
+        if !chars.is_empty() {
+            self.rail.append(&label("CHARACTERS", "eyebrow"));
+            for (i, ch) in chars.iter().enumerate() {
+                nav(
+                    KjkPage::Character(i, KjkTab::Profile),
+                    if matches!(ch.who, kjk_edit::Who::Player(_)) {
+                        "starred-symbolic"
+                    } else {
+                        "avatar-default-symbolic"
+                    },
+                )
+            }
+        }
+        let top = Panel::new(Horizontal, 8);
+        let heading = label(&kjk.page_title(page), "title");
+        heading.set_hexpand(true);
+        top.append(&heading);
+        if page == KjkPage::Journal {
+            top.append(&button(
+                "Add quest",
+                act!(ui, ui.pick_kjk(KjkAction::AddQuest)),
+            ));
+        }
+        self.main.append(&top);
+        if page == KjkPage::Overview {
+            let area = [
+                kjk.meta.area.clone(),
+                kjk.meta.module.clone(),
+                title(&kjk.path),
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("   ·   ");
+            self.main.append(&label(&area, "subtitle"));
+            if let Some(pic) = screenshot_picture(&kjk.path, 224, 160) {
+                pic.set_margin_top(4);
+                pic.set_margin_bottom(4);
+                self.main.append(&pic);
+            }
+        }
+        if let KjkPage::Character(ci, tab) = page {
+            let tabs = Panel::new(Horizontal, 0);
+            tabs.add_css_class("linked");
+            for (t, text) in [
+                (KjkTab::Profile, "Profile"),
+                (KjkTab::Skills, "Attributes & skills"),
+                (KjkTab::Training, "Feats & powers"),
+            ] {
+                let b = button(text, act!(ui, ui.navigate_kjk(KjkPage::Character(ci, t))));
+                b.set_hexpand(true);
+                if tab == t {
+                    b.add_css_class("suggested-action")
+                }
+                tabs.append(&b)
+            }
+            self.main.append(&tabs);
+        }
+        if matches!(
+            page,
+            KjkPage::Variables
+                | KjkPage::Bag
+                | KjkPage::Journal
+                | KjkPage::Character(_, KjkTab::Training)
+        ) {
+            let search = gtk::SearchEntry::new();
+            search.set_placeholder_text(Some("Filter by name or ID"));
+            search.set_text(&self.filter.borrow());
+            let weak = Rc::downgrade(self);
+            search.connect_search_changed(move |s| {
+                if let Some(ui) = weak.upgrade() {
+                    if s.root().is_some() && ui.apply_kjk() {
+                        ui.filter.replace(s.text().to_lowercase());
+                        ui.offset.set(0);
+                        ui.render_kjk()
+                    }
+                }
+            });
+            self.main.append(&search);
+        }
+        let sc = scroll(&self.fields);
+        sc.set_min_content_height(200);
+        self.main.append(&sc);
+        drop(guard);
+        self.render_kjk()
+    }
+    fn render_kjk(self: &Rc<Self>) {
+        clear(&self.fields);
+        self.kjk_drafts.borrow_mut().clear();
+        let guard = self.kjk.borrow();
+        let Some(kjk) = guard.as_ref() else { return };
+        let cat = self.cat.borrow();
+        let ui = self;
+        let filter = self.filter.borrow();
+        let rows = kjk
+            .rows(self.kjk_page.get(), &cat)
+            .into_iter()
+            .filter(|r| {
+                filter.is_empty()
+                    || format!("{} {}", r.title, r.detail)
+                        .to_lowercase()
+                        .contains(&*filter)
+            })
+            .collect::<Vec<_>>();
+        let count = rows.len();
+        let off = self
+            .offset
+            .get()
+            .min(count.saturating_sub(1) / PER_PAGE * PER_PAGE);
+        self.offset.set(off);
+        if count > PER_PAGE {
+            let bar = Panel::new(Horizontal, 12);
+            bar.set_margin_bottom(10);
+            let counter = label(
+                &format!("{}–{} of {count}", off + 1, (off + PER_PAGE).min(count)),
+                "subtitle",
+            );
+            counter.set_hexpand(true);
+            bar.append(&counter);
+            for (ico, tip, to) in [
+                ("go-previous-symbolic", "Previous", off.saturating_sub(PER_PAGE)),
+                ("go-next-symbolic", "Next", off + PER_PAGE),
+            ] {
+                let b = icon(
+                    ico,
+                    tip,
+                    act!(
+                        ui,
+                        if ui.apply_kjk() {
+                            ui.offset.set(to);
+                            ui.render_kjk()
+                        }
+                    ),
+                );
+                b.set_sensitive(to != off && to < count);
+                bar.append(&b)
+            }
+            self.fields.append(&bar)
+        }
+        if count == 0 {
+            self.fields.append(&label(
+                if filter.is_empty() {
+                    "No entries in this save."
+                } else {
+                    "No matching entries."
+                },
+                "subtitle",
+            ));
+            return;
+        }
+        let group = Panel::new(Vertical, 0);
+        group.add_css_class("fields");
+        self.fields.append(&group);
+        for row in rows.into_iter().skip(off).take(PER_PAGE) {
+            let line = Panel::new(Horizontal, 10);
+            line.add_css_class("record");
+            let desc = Panel::new(Vertical, 3);
+            desc.set_hexpand(true);
+            desc.set_valign(Align::Center);
+            desc.append(&label(&row.title, ""));
+            if !row.detail.is_empty() {
+                desc.append(&label(&row.detail, "subtitle"))
+            }
+            line.append(&desc);
+            if let Some(f) = row.field {
+                let Some(v) = kjk.read_field(&f) else {
+                    continue;
+                };
+                let wide = matches!(f, KjkField::SaveName | KjkField::GlobalStr(_));
+                let i = self.kjk_drafts.borrow().len();
+                self.kjk_drafts.borrow_mut().push(KjkDraft {
+                    title: row.title,
+                    field: f,
+                    value: v.clone(),
+                    original: v.clone(),
+                });
+                let weak = Rc::downgrade(self);
+                let changed = move |s: String| {
+                    if let Some(ui) = weak.upgrade() {
+                        if let Some(d) = ui.kjk_drafts.borrow_mut().get_mut(i) {
+                            d.value = s;
+                            ui.dirty()
+                        }
+                    }
+                };
+                if row.toggle {
+                    let switch = gtk::Switch::new();
+                    switch.set_active(v != "0");
+                    switch.set_valign(Align::Center);
+                    switch.connect_active_notify(move |s| {
+                        changed(u8::from(s.is_active()).to_string())
+                    });
+                    line.append(&switch)
+                } else {
+                    let e = gtk::Entry::new();
+                    e.set_width_chars(if wide { 23 } else { 10 });
+                    e.set_max_width_chars(if wide { 28 } else { 12 });
+                    e.set_text(&v);
+                    e.connect_changed(move |e| changed(e.text().to_string()));
+                    line.append(&e)
+                }
+            }
+            if let Some(a) = row.action {
+                let b = match a {
+                    KjkAction::RemoveItem(id) => icon(
+                        "user-trash-symbolic",
+                        "Remove",
+                        act!(ui, ui.change_kjk(|k| k.remove_item(id))),
+                    ),
+                    KjkAction::RemoveFeat(ci, feat) => icon(
+                        "user-trash-symbolic",
+                        "Remove feat",
+                        act!(ui, ui.change_kjk(|k| k.remove_feat(ci, feat))),
+                    ),
+                    KjkAction::RemovePower(ci, row) => icon(
+                        "user-trash-symbolic",
+                        "Remove power",
+                        act!(ui, ui.change_kjk(|k| k.remove_power(ci, row))),
+                    ),
+                    KjkAction::AddQuest => {
+                        button("Add quest", act!(ui, ui.pick_kjk(KjkAction::AddQuest)))
+                    }
+                    KjkAction::AddFeat(ci) => {
+                        button("Add feat", act!(ui, ui.pick_kjk(KjkAction::AddFeat(ci))))
+                    }
+                    KjkAction::AddPower(ci) => {
+                        button("Add power", act!(ui, ui.pick_kjk(KjkAction::AddPower(ci))))
+                    }
+                };
+                line.append(&b)
+            }
+            group.append(&line)
+        }
+    }
+    fn pick_kjk(self: &Rc<Self>, action: KjkAction) {
+        if !self.apply_kjk() {
+            return;
+        }
+        let (title, table) = match &action {
+            KjkAction::AddQuest => ("Add quest", "quests"),
+            KjkAction::AddFeat(_) => ("Add feat", "feat"),
+            KjkAction::AddPower(_) => ("Add power", "spells"),
+            _ => return,
+        };
+        let options = self
+            .cat
+            .borrow()
+            .names
+            .get(table)
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        let weak = Rc::downgrade(self);
+        self.picker(title, options, move |choice| {
+            let Some(ui) = weak.upgrade() else { return };
+            let choice = choice.to_string();
+            let action = action.clone();
+            ui.change_kjk(move |k| match action {
+                KjkAction::AddQuest => k.add_quest(&choice),
+                KjkAction::AddFeat(ci) => k.grant_feat(ci, &choice),
+                KjkAction::AddPower(ci) => k.grant_power(ci, &choice),
+                _ => Ok(()),
+            })
+        });
     }
     fn pick(self: &Rc<Self>, action: Action) {
         if !self.apply() {

@@ -822,3 +822,105 @@ fn commit_copy_preserves_original_and_caps_modified_name() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn kjk_save_round_trip_and_copy() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let saves_dir = temp.path().join("saves");
+    fs::create_dir_all(&saves_dir)?;
+
+    // Build a real kjk Save from a proving-ground world, write it via kjk_saves,
+    // then open, edit (overview, globals, quests, and player stats/feats/powers), and save a copy.
+    let level = kjk_sim::determinism::proving_ground().with_stage_plugins(vec![]);
+    let mut world = kjk_sim::SimWorld::new(kjk_sim::WorldConfig::one_seat(), level.clone())
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let rate = kjk_sim::TickRate::default();
+    let mut sim_save = kjk_sim::Save {
+        hz: rate.hz(),
+        level: level.id(),
+        snapshot: world.snapshot(),
+        script: world.script_state().clone(),
+        stances: world.stance_ids(),
+        power_labels: world.power_labels(),
+        feat_labels: world.feat_labels(),
+        mods: world.saved_mods(),
+    };
+    sim_save.script.gold = 250;
+    sim_save.script.booleans.insert("taris_done".into(), false);
+    sim_save.script.numbers.insert("pazaak_wins".into(), 2);
+    sim_save.script.strings.insert("tag".into(), "init".into());
+    let meta = kjk_saves::Meta {
+        name: "Taris Lower".into(),
+        module: "tar_m03aa".into(),
+        area: "Lower City".into(),
+        saved: 1700000000,
+        seats: 1,
+        game: Some("k1".into()),
+        ..Default::default()
+    };
+    let id = kjk_saves::write(&saves_dir, None, &sim_save, &meta)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let slot = saves_dir.join(&id);
+    assert!(crate::kjk::is_kjk_slot(&slot));
+    assert_eq!(crate::kjk::discover(&saves_dir), vec![slot.clone()]);
+
+    let mut k = crate::kjk::KjkSave::open(&slot)?;
+    assert!(!k.tsl());
+    assert!(!k.dirty());
+    k.write_field(&crate::kjk::KjkField::Credits, "9999")?;
+    k.write_field(&crate::kjk::KjkField::PartyXp, "12000")?;
+    k.write_field(&crate::kjk::KjkField::GlobalBool("taris_done".into()), "1")?;
+    k.write_field(&crate::kjk::KjkField::GlobalNum("pazaak_wins".into()), "9")?;
+    k.write_field(&crate::kjk::KjkField::GlobalStr("tag".into()), "edited")?;
+    k.add_quest("k_tar_swoop")?;
+    assert!(k.dirty());
+
+    let copy = k.commit_copy()?;
+    assert_ne!(copy, slot);
+    assert!(!k.dirty());
+
+    // Original kjk save untouched.
+    let orig = crate::kjk::KjkSave::open(&slot)?;
+    assert_eq!(orig.meta.name, "Taris Lower");
+    assert_eq!(
+        orig.read_field(&crate::kjk::KjkField::Credits).as_deref(),
+        Some("250")
+    );
+
+    // Modified copy passes BLAKE3 check and preserves all edits + auto-suffixed name.
+    let edited = crate::kjk::KjkSave::open(&copy)?;
+    assert_eq!(edited.meta.name, "Taris Lower - Modified");
+    assert_eq!(
+        edited.read_field(&crate::kjk::KjkField::Credits).as_deref(),
+        Some("9999")
+    );
+    assert_eq!(
+        edited.read_field(&crate::kjk::KjkField::PartyXp).as_deref(),
+        Some("12000")
+    );
+    assert_eq!(
+        edited
+            .read_field(&crate::kjk::KjkField::GlobalBool("taris_done".into()))
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        edited
+            .read_field(&crate::kjk::KjkField::GlobalNum("pazaak_wins".into()))
+            .as_deref(),
+        Some("9")
+    );
+    assert_eq!(
+        edited
+            .read_field(&crate::kjk::KjkField::GlobalStr("tag".into()))
+            .as_deref(),
+        Some("edited")
+    );
+    assert_eq!(
+        edited
+            .read_field(&crate::kjk::KjkField::Quest("k_tar_swoop".into()))
+            .as_deref(),
+        Some("10")
+    );
+    Ok(())
+}
