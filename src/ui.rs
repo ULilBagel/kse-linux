@@ -98,6 +98,43 @@ fn screenshot_picture(slot: &Path, width: i32, height: i32) -> Option<gtk::Pictu
     pic.add_css_class("thumb");
     Some(pic)
 }
+fn steam_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![
+        home.join(".local/share/Steam"),
+        home.join(".steam/steam"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ];
+    let vdfs: Vec<PathBuf> = roots
+        .iter()
+        .map(|s| s.join("steamapps/libraryfolders.vdf"))
+        .collect();
+    for vdf in vdfs {
+        if let Ok(text) = fs::read_to_string(vdf) {
+            roots.extend(crate::save::steam_libraries(&text));
+        }
+    }
+    roots
+}
+fn find_game_data(tsl: bool) -> Option<PathBuf> {
+    let home = glib::home_dir();
+    let mut candidates = vec![];
+    for lib in steam_roots(&home) {
+        if tsl {
+            candidates.push(lib.join("steamapps/common/Knights of the Old Republic II/steamassets"));
+            candidates.push(lib.join("steamapps/common/Knights of the Old Republic II"));
+        } else {
+            candidates.push(lib.join("steamapps/common/swkotor"));
+        }
+    }
+    if tsl {
+        candidates.push(home.join(".local/share/aspyr-media/kotor2"));
+    } else {
+        candidates.push(home.join(".local/share/aspyr-media/kotor"));
+    }
+    candidates
+        .into_iter()
+        .find(|d| child(d, "chitin.key").is_some())
+}
 fn recent() -> Vec<PathBuf> {
     let home = glib::home_dir();
     let mut slots: Vec<PathBuf> = vec![];
@@ -124,21 +161,7 @@ fn recent() -> Vec<PathBuf> {
         home.join(".local/share/aspyr-media/kotor2"),
         home.join(".local/share/aspyr-media/kotor"),
     ];
-    let mut steam_roots = vec![
-        home.join(".local/share/Steam"),
-        home.join(".steam/steam"),
-        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
-    ];
-    let vdfs: Vec<PathBuf> = steam_roots
-        .iter()
-        .map(|s| s.join("steamapps/libraryfolders.vdf"))
-        .collect();
-    for vdf in vdfs {
-        if let Ok(text) = fs::read_to_string(vdf) {
-            steam_roots.extend(crate::save::steam_libraries(&text));
-        }
-    }
-    for lib in steam_roots {
+    for lib in steam_roots(&home) {
         for game in [
             "steamapps/common/swkotor",
             "steamapps/common/Knights of the Old Republic II",
@@ -181,6 +204,7 @@ struct Ui {
     main: Panel,
     fields: Panel,
     footer: Label,
+    back: Button,
     save_btn: Button,
     reload: Button,
     game: Button,
@@ -258,6 +282,8 @@ impl Ui {
         main.set_hexpand(true);
         let fields = Panel::new(Vertical, 0);
         fields.set_valign(Align::Start);
+        let back = Button::from_icon_name("go-previous-symbolic");
+        back.set_tooltip_text(Some("Back to save list"));
         let save_btn = Button::with_label("Save changes");
         save_btn.add_css_class("primary");
         let reload = Button::from_icon_name("view-refresh-symbolic");
@@ -271,6 +297,7 @@ impl Ui {
                 credits_dialog(&window).present();
             }
         });
+        head.pack_start(&back);
         head.pack_start(&open);
         head.pack_end(&credits);
         head.pack_start(&reload);
@@ -283,6 +310,7 @@ impl Ui {
             main,
             fields,
             footer,
+            back,
             save_btn,
             reload,
             game,
@@ -295,6 +323,8 @@ impl Ui {
             allow_close: Cell::new(false),
             chooser: Default::default(),
         });
+        let cb = act!(ui, ui.discard(|ui| ui.home(recent(), false)));
+        ui.back.connect_clicked(move |_| cb());
         let cb = act!(ui, ui.choose(Folder::Open));
         open.connect_clicked(move |_| cb());
         let cb = act!(ui, ui.choose(Folder::Game));
@@ -455,6 +485,7 @@ impl Ui {
         clear(&self.body);
         self.save.take();
         self.drafts.borrow_mut().clear();
+        self.back.set_visible(false);
         self.reload.set_visible(false);
         self.save_btn.set_visible(false);
         self.game.set_visible(false);
@@ -600,6 +631,7 @@ impl Ui {
                     .ok()
                     .map(PathBuf::from)
             })
+            .or_else(|| find_game_data(save.tsl()))
             .and_then(|dir| Catalog::load(&dir).ok())
             .unwrap_or_default();
         self.cat.replace(cat);
@@ -618,6 +650,7 @@ impl Ui {
         side.set_width_request(230);
         self.body.append(&side);
         self.body.append(&self.main);
+        self.back.set_visible(true);
         self.save_btn.set_visible(true);
         self.game.set_visible(true);
         self.reload.set_visible(true);
@@ -681,12 +714,23 @@ impl Ui {
                 self.status("No changes to save");
                 return;
             }
-            save.commit(&data_dir().join("backups"))
+            save.commit_copy()
         };
         match result {
             Ok(p) => {
+                let mut paths = vec![p.clone()];
+                paths.extend(recent().into_iter().filter(|old| old != &p).take(7));
+                let _ = fs::create_dir_all(data_dir());
+                let _ = fs::write(
+                    data_dir().join("recent"),
+                    paths
+                        .iter()
+                        .map(|d| d.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                );
                 self.save_btn.set_sensitive(false);
-                self.status(&format!("Saved   ·   Backup in {}", p.display()));
+                self.status(&format!("Saved modified copy to {}", p.display()));
                 self.refresh()
             }
             Err(e) => self.error(e),
@@ -1423,15 +1467,28 @@ fn gtk_edit_and_save() {
         .unwrap();
     switch.set_active(true);
     ui.save_btn.emit_clicked();
-    assert_eq!(slot_name(&slot), "GTK test");
+    // Original slot is preserved untouched; edits live in the new sibling copy.
+    assert_eq!(slot_name(&slot), "The Enclave");
     assert_eq!(
         Field::Global(true, 0)
             .read(&Save::open(&slot).unwrap().docs)
+            .as_deref(),
+        Some("0")
+    );
+    let saved_copy = ui.save.borrow().as_ref().unwrap().path.clone();
+    assert_ne!(saved_copy, slot);
+    assert_eq!(slot_name(&saved_copy), "GTK test");
+    assert_eq!(
+        Field::Global(true, 0)
+            .read(&Save::open(&saved_copy).unwrap().docs)
             .as_deref(),
         Some("1")
     );
     ui.reload.emit_clicked();
     assert!(matches!(ui.page.get(), Page::Overview));
     assert!(!ui.pending());
+    ui.back.emit_clicked();
+    assert!(ui.save.borrow().is_none());
+    assert!(!ui.back.is_visible());
     ui.window.close();
 }

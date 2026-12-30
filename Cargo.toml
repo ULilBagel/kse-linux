@@ -1,6 +1,6 @@
 [package]
 name = "kse-linux"
-version = "0.4.3"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Native GTK4 save editor for Knights of the Old Republic I and II"

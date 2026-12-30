@@ -771,3 +771,54 @@ fn discover_nested_brotor_and_parse_steam_libraries() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn commit_copy_preserves_original_and_caps_modified_name() -> Result<()> {
+    assert_eq!(
+        crate::save::modified_save_name("Rancor time"),
+        "Rancor time - Modified"
+    );
+    assert_eq!(
+        crate::save::modified_save_name("Rancor time - Modified"),
+        "Rancor time - Modified"
+    );
+    let capped = crate::save::modified_save_name("A very long save game name indeed");
+    assert!(capped.ends_with(" - Modified"));
+    assert!(capped.chars().count() <= 32);
+
+    let temp = tempfile::tempdir()?;
+    let saves = temp.path().join("saves");
+    let slot = saves.join("000004 - Game3");
+    fixture(&slot, false)?;
+    fs::write(slot.join("brotor_extra.dat"), b"keep-me")?;
+
+    let mut save = Save::open(&slot)?;
+    Direct(Party, "PT_GOLD").write(&mut save.docs, &Catalog::default(), "7777")?;
+    let copy = save.commit_copy()?;
+
+    // New slot gets 000005 prefix and preserves original slot + extra files.
+    assert!(copy
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("000005 - "));
+    assert_eq!(fs::read(copy.join("brotor_extra.dat"))?, b"keep-me");
+    assert!(crate::save::screenshot(&copy).is_some());
+
+    // Original untouched.
+    let orig = Save::open(&slot)?;
+    assert_eq!(root(&orig.docs, Party).unwrap().text("PT_GOLD"), "4250");
+    assert_eq!(
+        root(&orig.docs, Info).unwrap().text("SAVEGAMENAME"),
+        "The Enclave"
+    );
+
+    // Copy has edits and auto-suffixed name.
+    let edited = Save::open(&copy)?;
+    assert_eq!(root(&edited.docs, Party).unwrap().text("PT_GOLD"), "7777");
+    assert_eq!(
+        root(&edited.docs, Info).unwrap().text("SAVEGAMENAME"),
+        "The Enclave - Modified"
+    );
+    Ok(())
+}

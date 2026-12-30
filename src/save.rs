@@ -12,7 +12,9 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-use tempfile::{Builder, NamedTempFile};
+use tempfile::Builder;
+#[cfg(test)]
+use tempfile::NamedTempFile;
 
 pub const INFO: &str = "savenfo.res";
 const PARTY: &str = "partytable.res";
@@ -325,6 +327,7 @@ impl Save {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub fn commit(&mut self, backup_root: &Path) -> Result<PathBuf> {
         ensure!(self.dirty(), "No pending changes");
         self.unchanged()?;
@@ -383,7 +386,141 @@ impl Save {
         self.original_compressed = self.compressed;
         Ok(backup)
     }
+    /// Save changes into a new sibling slot (preserving the original slot untouched).
+    /// Updates `SAVEGAMENAME` with a `" - Modified"` suffix (capped to 32 chars) if the
+    /// user did not already edit the save name.
+    pub fn commit_copy(&mut self) -> Result<PathBuf> {
+        ensure!(self.dirty(), "No pending changes");
+        self.unchanged()?;
+        let old_name = self.original[&Info].root.text("SAVEGAMENAME");
+        let cur_name = self.docs[&Info].root.text("SAVEGAMENAME");
+        let mut updated_name = false;
+        if cur_name == old_name {
+            let new_name = modified_save_name(&old_name);
+            if new_name != cur_name {
+                if let Some(info) = self.docs.get_mut(&Info) {
+                    if info.root.get("SAVEGAMENAME").is_some() {
+                        info.root.edit("SAVEGAMENAME", &new_name)?;
+                        updated_name = true;
+                    }
+                }
+            }
+        }
+        let outputs = match self.outputs() {
+            Ok(o) => o,
+            Err(e) => {
+                if updated_name {
+                    if let Some(info) = self.docs.get_mut(&Info) {
+                        let _ = info.root.edit("SAVEGAMENAME", &old_name);
+                    }
+                }
+                return Err(e);
+            }
+        };
+        let parent = self.path.parent().context("Save slot has no parent folder")?;
+        let next = next_slot_number(parent);
+        let save_name = self.docs[&Info].root.text("SAVEGAMENAME");
+        let slug: String = save_name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(24)
+            .collect();
+        let folder_label = if slug.is_empty() {
+            format!("Game{next}")
+        } else {
+            slug.trim().to_string()
+        };
+        let mut dest = parent.join(format!("{next:06} - {folder_label}"));
+        let mut n = next;
+        while dest.exists() {
+            n += 1;
+            dest = parent.join(format!("{n:06} - {folder_label}"));
+        }
+        let staged = Builder::new().prefix(".kse-stage-").tempdir_in(parent)?;
+        for entry in fs::read_dir(&self.path)?.flatten() {
+            let src = entry.path();
+            if src.symlink_metadata()?.is_file() {
+                let dst = staged.path().join(entry.file_name());
+                fs::copy(&src, &dst)?;
+            }
+        }
+        let mut new_files = BTreeMap::new();
+        for (&key, (old_path, old_bytes)) in &self.files {
+            let fname = old_path.file_name().context("Missing filename")?;
+            let staged_file = staged.path().join(fname);
+            let final_bytes = if let Some(data) = outputs.get(key) {
+                let mut f = fs::File::create(&staged_file)?;
+                f.write_all(data)?;
+                f.sync_all()?;
+                ensure!(fs::read(&staged_file)? == *data, "Failed verifying write");
+                data.clone()
+            } else {
+                old_bytes.clone()
+            };
+            new_files.insert(key, (dest.join(fname), final_bytes));
+        }
+        let staged_path = staged.keep();
+        if let Err(e) = fs::rename(&staged_path, &dest) {
+            let _ = fs::remove_dir_all(&staged_path);
+            if updated_name {
+                if let Some(info) = self.docs.get_mut(&Info) {
+                    let _ = info.root.edit("SAVEGAMENAME", &old_name);
+                }
+            }
+            return Err(e.into());
+        }
+        self.path = dest.clone();
+        self.files = new_files;
+        self.original = self.docs.clone();
+        self.original_compressed = self.compressed;
+        Ok(dest)
+    }
 }
+
+pub fn modified_save_name(name: &str) -> String {
+    const SUFFIX: &str = " - Modified";
+    const MAX_LEN: usize = 32;
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return "Modified Save".into();
+    }
+    if trimmed.ends_with(SUFFIX) {
+        return trimmed.into();
+    }
+    if trimmed.chars().count() + SUFFIX.len() <= MAX_LEN {
+        return format!("{trimmed}{SUFFIX}");
+    }
+    let keep = MAX_LEN - SUFFIX.len();
+    let prefix: String = trimmed.chars().take(keep).collect();
+    format!("{}{SUFFIX}", prefix.trim_end())
+}
+
+fn next_slot_number(parent: &Path) -> u32 {
+    let mut max_num = 1u32; // Reserve 000000 (QUICKSAVE) and 000001 (AUTOSAVE)
+    if let Ok(entries) = fs::read_dir(parent) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let s = name.to_string_lossy();
+            let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() == 6 {
+                if let Ok(n) = digits.parse::<u32>() {
+                    max_num = max_num.max(n);
+                }
+            }
+        }
+    }
+    max_num.saturating_add(1)
+}
+#[cfg(test)]
 fn stage(path: &Path, data: &[u8]) -> Result<NamedTempFile> {
     let mut f = NamedTempFile::new_in(path.parent().context("Missing parent")?)?;
     f.write_all(data)?;
