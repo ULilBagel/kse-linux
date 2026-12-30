@@ -419,13 +419,29 @@ pub fn discover(base: &Path) -> Vec<PathBuf> {
     let mut game = false;
     for folder in ["saves", "cloudsaves"] {
         if let Some(p) = child(base, folder) {
-            visit(&p, 2, &mut out);
+            visit(&p, 4, &mut out);
             game = true;
         }
     }
     if !game {
-        visit(base, 2, &mut out)
+        visit(base, 4, &mut out)
     }
     out.sort();
+    out
+}
+
+/// Extract library root paths from a Steam `libraryfolders.vdf` file.
+pub fn steam_libraries(vdf: &str) -> Vec<PathBuf> {
+    let mut out = vec![];
+    for line in vdf.lines() {
+        let mut parts = line.split('"');
+        let _before = parts.next();
+        let Some(key) = parts.next() else { continue };
+        let _mid = parts.next();
+        let Some(val) = parts.next() else { continue };
+        if key.eq_ignore_ascii_case("path") && !val.is_empty() {
+            out.push(PathBuf::from(val.replace("\\\\", "\\")));
+        }
+    }
     out
 }

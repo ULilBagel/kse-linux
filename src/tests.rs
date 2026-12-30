@@ -740,3 +740,34 @@ fn area_placeables_stores_and_creatures_round_trip() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn discover_nested_brotor_and_parse_steam_libraries() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let nested = temp.path().join("kotor1/saves/playthrough_1/000001 - Taris");
+    fixture(&nested, false)?;
+    assert_eq!(discover(temp.path()), vec![nested]);
+
+    let vdf = r#"
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"/var/home/joem/.local/share/Steam"
+	}
+	"1"
+	{
+		"path"		"/mnt/games/SteamLibrary"
+	}
+}
+"#;
+    let libs = crate::save::steam_libraries(vdf);
+    assert_eq!(
+        libs,
+        vec![
+            std::path::PathBuf::from("/var/home/joem/.local/share/Steam"),
+            std::path::PathBuf::from("/mnt/games/SteamLibrary"),
+        ]
+    );
+    Ok(())
+}

@@ -99,25 +99,63 @@ fn screenshot_picture(slot: &Path, width: i32, height: i32) -> Option<gtk::Pictu
     Some(pic)
 }
 fn recent() -> Vec<PathBuf> {
-    let mut slots: Vec<_> = fs::read_to_string(data_dir().join("recent"))
+    let home = glib::home_dir();
+    let mut slots: Vec<PathBuf> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |p: PathBuf| {
+        let key = p.canonicalize().unwrap_or_else(|_| p.clone());
+        if seen.insert(key) {
+            slots.push(p);
+        }
+    };
+    for p in fs::read_to_string(data_dir().join("recent"))
         .unwrap_or_default()
         .lines()
         .map(PathBuf::from)
         .filter(|p| child(p, INFO).is_some())
+    {
+        push(p);
+    }
+    let mut roots = vec![
+        home.join(".local/share/Brotor"),
+        home.join(".local/share/godot/app_userdata/Brotor"),
+        home.join(".local/share/aspyr-media/kotor2"),
+        home.join(".local/share/aspyr-media/kotor"),
+    ];
+    let mut steam_roots = vec![
+        home.join(".local/share/Steam"),
+        home.join(".steam/steam"),
+        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+    ];
+    let vdfs: Vec<PathBuf> = steam_roots
+        .iter()
+        .map(|s| s.join("steamapps/libraryfolders.vdf"))
         .collect();
-    for folder in [
-        ".local/share/Steam/steamapps/common/swkotor",
-        ".local/share/Steam/steamapps/common/Knights of the Old Republic II",
-        ".local/share/aspyr-media/kotor2",
-        ".local/share/Steam/steamapps/common/Knights of the Old Republic II/steamassets",
-    ] {
-        let base = glib::home_dir().join(folder);
-        if base.is_dir() {
-            for p in discover(&base) {
-                if !slots.contains(&p) {
-                    slots.push(p)
-                }
-            }
+    for vdf in vdfs {
+        if let Ok(text) = fs::read_to_string(vdf) {
+            steam_roots.extend(crate::save::steam_libraries(&text));
+        }
+    }
+    for lib in steam_roots {
+        for game in [
+            "steamapps/common/swkotor",
+            "steamapps/common/Knights of the Old Republic II",
+            "steamapps/common/Knights of the Old Republic II/steamassets",
+        ] {
+            roots.push(lib.join(game));
+        }
+    }
+    let mut seen_roots = std::collections::HashSet::new();
+    for base in roots {
+        if !base.is_dir() {
+            continue;
+        }
+        let key = base.canonicalize().unwrap_or_else(|_| base.clone());
+        if !seen_roots.insert(key) {
+            continue;
+        }
+        for p in discover(&base) {
+            push(p);
         }
     }
     slots
