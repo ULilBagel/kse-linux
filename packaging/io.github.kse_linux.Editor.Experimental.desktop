@@ -1,7 +1,8 @@
 [Desktop Entry]
-Name=KotOR Save Editor (Experimental)
-Comment=Edit Knights of the Old Republic I, II, and kjk save folders (experimental build)
-Exec=kse-linux %f
+Name=KSE Experimental
+X-AppImage-Name=KSE Experimental
+Comment=Experimental KotOR I, II, and kjk save editor
+Exec=kse-linux-experimental %f
 Icon=io.github.kse_linux.Editor.Experimental
 Type=Application
 Terminal=false

@@ -15,4 +15,4 @@ cache=$(mktemp "${TMPDIR:-/tmp}/kse-loaders.XXXXXXXX")
 trap 'rm -f -- "$cache"' EXIT
 "$lib/gdk-pixbuf-query-loaders" "$lib/loaders/libpixbufloader-svg.so" > "$cache"
 export GDK_PIXBUF_MODULE_FILE="$cache"
-"$base/usr/bin/kse-linux" "$@"
+"$base/usr/bin/kse-linux-experimental" "$@"

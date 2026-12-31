@@ -98,7 +98,12 @@ pub fn running_image() -> Option<PathBuf> {
     let dir = PathBuf::from(env::var_os("APPDIR")?);
     let image = PathBuf::from(env::var_os("APPIMAGE")?);
     let exe = env::current_exe().ok()?;
-    (image.is_absolute() && dir.join("usr/bin/kse-linux").canonicalize().ok()? == exe)
+    (image.is_absolute()
+        && dir
+            .join("usr/bin/kse-linux-experimental")
+            .canonicalize()
+            .ok()?
+            == exe)
         .then_some(image)
 }
 

@@ -1831,7 +1831,8 @@ fn run_update(
 }
 
 pub fn run(path: Option<PathBuf>) {
-    glib::set_application_name("KotOR Save Editor (Experimental)");
+    glib::set_prgname(Some("kse-linux-experimental"));
+    glib::set_application_name("KSE Experimental");
     let app = gtk::Application::builder()
         .application_id("io.github.kse_linux.Editor.Experimental")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -1843,7 +1844,7 @@ pub fn run(path: Option<PathBuf>) {
             hold.take();
         });
     });
-    app.run_with_args(&["kse-linux"]);
+    app.run_with_args(&["kse-linux-experimental"]);
 }
 
 #[test]

@@ -19,7 +19,7 @@ while read -r checksum path; do
     dpkg-deb -x "$cache/${path##*/}" "$sys"
 done < packaging/debian.lock
 
-install -Dm755 "$bin" "$app/usr/bin/kse-linux"
+install -Dm755 "$bin" "$app/usr/bin/kse-linux-experimental"
 install -m755 packaging/AppRun "$app/"
 install -m644 "packaging/$id.desktop" "$app/"
 install -m644 "packaging/$id.svg" "$app/"
@@ -47,7 +47,7 @@ ibus=gtk-4.0/4.0.0/immodules/libim-ibus.so
 install -Dm644 "$sys/usr/lib/$arch/$ibus" "$lib/$ibus"
 # Only include the dependency closure of the editor, loaders and input method.
 export LC_ALL=C
-for file in "$app/usr/bin/kse-linux" "$lib/$ibus" "$lib"/loaders/*.so "$lib/gdk-pixbuf-query-loaders"; do
+for file in "$app/usr/bin/kse-linux-experimental" "$lib/$ibus" "$lib"/loaders/*.so "$lib/gdk-pixbuf-query-loaders"; do
     LD_LIBRARY_PATH="$sys/usr/lib/$arch:$sys/lib/$arch" ldd "$file" > "$work/linked"
     while read -r soname arrow path rest; do
         [[ $arrow == '=>' ]] || continue
@@ -58,7 +58,7 @@ for file in "$app/usr/bin/kse-linux" "$lib/$ibus" "$lib"/loaders/*.so "$lib/gdk-
         cp -L "$path" "$lib/$soname"
     done < "$work/linked"
 done
-LD_LIBRARY_PATH="$lib" ldd -r "$app/usr/bin/kse-linux" > "$work/report"
+LD_LIBRARY_PATH="$lib" ldd -r "$app/usr/bin/kse-linux-experimental" > "$work/report"
 if grep -E 'not found|undefined symbol' "$work/report"; then exit 1; fi
 "$app/AppRun" --version
 mkdir -p artifacts
