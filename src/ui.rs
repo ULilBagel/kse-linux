@@ -267,7 +267,10 @@ impl Ui {
     fn start(app: &gtk::Application, path: Option<&Path>) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title(format!("KotOR Save Editor v{}", env!("CARGO_PKG_VERSION")))
+            .title(format!(
+                "KotOR Save Editor (Experimental) v{}",
+                env!("CARGO_PKG_VERSION")
+            ))
             .default_width(980)
             .default_height(710)
             .build();
@@ -1828,9 +1831,9 @@ fn run_update(
 }
 
 pub fn run(path: Option<PathBuf>) {
-    glib::set_application_name("KotOR Save Editor");
+    glib::set_application_name("KotOR Save Editor (Experimental)");
     let app = gtk::Application::builder()
-        .application_id("io.github.kse_linux.Editor")
+        .application_id("io.github.kse_linux.Editor.Experimental")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.connect_activate(move |app| {

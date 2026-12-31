@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 cargo build --release --locked
 bin=${CARGO_TARGET_DIR:-target}/release/kse-linux
 python3 packaging/fetch.py
-id=io.github.kse_linux.Editor
+id=io.github.kse_linux.Editor.Experimental
 work=$(mktemp -d "$PWD/target/appimage/build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 app=$work/AppDir
@@ -62,7 +62,7 @@ LD_LIBRARY_PATH="$lib" ldd -r "$app/usr/bin/kse-linux" > "$work/report"
 if grep -E 'not found|undefined symbol' "$work/report"; then exit 1; fi
 "$app/AppRun" --version
 mkdir -p artifacts
-output=KSE-Linux-x86_64.AppImage
+output=KSE-Linux-Experimental-x86_64.AppImage
 mksquashfs "$app" "$work/data.squashfs" -noappend -no-xattrs -all-root \
     -comp zstd -Xcompression-level 19 -b 1M -processors 4 -no-progress -mkfs-time 0 -all-time 0
 python3 packaging/embed-update.py "$cache/runtime-x86_64" "$work/runtime"
