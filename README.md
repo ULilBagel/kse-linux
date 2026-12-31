@@ -61,6 +61,7 @@ The AppImage also includes [GitHub Releases update metadata](https://github.com/
 - Player and companion names, hit and Force points, experience, alignment, minimum health, appearance, portrait, gender, sound set and companion influence.
 - Attributes, skills, classes, levels, feats, Force powers and replacement of equipped gear.
 - Active companions, availability, journal entries, numeric and Boolean globals, inventory quantities, adding and removing items.
+- **Experimental `kjk` (`.kjkv`) saves:** basic editing for [kjk-engine](https://github.com/kjk-engine/kjk) saves (overview, party, quests, inventory, globals, character stats/skills/feats/powers). **Largely untested — use with caution and keep your own backups.**
 
 ## Backups and recovery
 
@@ -72,7 +73,7 @@ To restore, close the game and the editor. Copy the files from the desired backu
 
 ## Limits
 
-This Linux port targets unsigned PC and Aspyr/Nintendo Switch (zlib-compressed) slots. Signed console slots are refused. It omits the Windows path finder, portrait previews, and special handling for total conversions. Text editing uses Windows-1252. Names, quest options and equipment filtering depend on available game data. The editor cannot enforce all gameplay prerequisites or story dependencies. Invalid IDs, unsupported combinations of gear, changes to classes and story flags can make a save unplayable. The game may recalculate maximum HP and Force points.
+This Linux port targets unsigned PC, Brotor, and Aspyr/Nintendo Switch (zlib-compressed) slots, plus experimental support for `kjk` (`.kjkv`) saves (largely untested; use with caution and keep backups, as `kjk`'s save schema changes frequently). Signed console slots are refused. It omits the Windows path finder, portrait previews, and special handling for total conversions. Text editing uses Windows-1252. Names, quest options and equipment filtering depend on available game data. The editor cannot enforce all gameplay prerequisites or story dependencies. Invalid IDs, unsupported combinations of gear, changes to classes and story flags can make a save unplayable. The game may recalculate maximum HP and Force points.
 
 
 ## Disclaimer

@@ -1352,6 +1352,13 @@ impl Ui {
             .collect::<Vec<_>>()
             .join("   ·   ");
             self.main.append(&label(&area, "subtitle"));
+            let warn = label(
+                "Experimental kjk (.kjkv) support — largely untested. Use with caution and keep backups.",
+                "warning",
+            );
+            warn.set_wrap(true);
+            warn.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            self.main.append(&warn);
             if let Some(pic) = screenshot_picture(&kjk.path, 224, 160) {
                 pic.set_margin_top(4);
                 pic.set_margin_bottom(4);
